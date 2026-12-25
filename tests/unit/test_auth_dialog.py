@@ -4,6 +4,8 @@ import importlib.machinery
 import importlib.util
 import io
 import os
+import sys
+import time
 
 import gi
 
@@ -39,6 +41,57 @@ def test_read_vpn_details_requires_done():
     except ValueError:
         return
     raise AssertionError("missing DONE accepted")
+
+
+def test_read_vpn_details_continuation_lines():
+    # libnm writes a line break inside a value as a line starting with "=".
+    data, secrets = ad.read_vpn_details(stdin({"note": "a\n=b\n==c", "username": "testuser"},
+                                              {"password": "p\n=w"}))
+    assert data == {"note": "a\nb\n=c", "username": "testuser"}
+    assert secrets == {"password": "p\nw"}
+
+
+def run_main(monkeypatch, capsys, data, secrets, *args):
+    monkeypatch.setattr(sys, "argv", ["dialog", "-u", "uuid", "-n", "office", "-s", "service", *args])
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(stdin(data, secrets)))
+    monkeypatch.setattr(ad, "wait_for_quit", lambda: None)
+    ad.main()
+    return capsys.readouterr().out
+
+
+AGENT_PROFILE = {"profile-flags": "1", "password-flags": "1"}
+
+
+def test_agent_owned_profile_is_returned(monkeypatch, capsys):
+    out = run_main(monkeypatch, capsys, AGENT_PROFILE, {"profile": PROFILE, "password": "pw"})
+    assert out == f"password\npw\nprofile\n{PROFILE}\n\n\n"
+
+
+def test_agent_owned_profile_is_returned_in_external_ui_mode(monkeypatch, capsys):
+    text = run_main(monkeypatch, capsys, AGENT_PROFILE, {"profile": PROFILE},
+                    "--external-ui-mode", "-t", "challenge-response")
+    kf = GLib.KeyFile()
+    kf.load_from_data(text, len(text.encode()), GLib.KeyFileFlags.NONE)
+    assert kf.get_string("profile", "Value") == PROFILE
+    assert kf.get_boolean("profile", "IsSecret")
+    assert not kf.get_boolean("profile", "ShouldAsk")
+    assert kf.get_boolean("challenge-response", "ShouldAsk")
+
+
+def test_line_breaks_do_not_break_the_output(monkeypatch, capsys):
+    monkeypatch.setattr(ad, "gtk_prompt", lambda *a: {"password": "pw\nprofile\nother"})
+    out = run_main(monkeypatch, capsys, AGENT_PROFILE, {"profile": PROFILE}, "-i")
+    assert out == f"profile\n{PROFILE}\npassword\npw\n\n\n"
+
+
+def test_wait_for_quit_returns_when_the_agent_is_gone():
+    r, w = os.pipe()
+    os.write(w, b"\n")
+    os.close(w)
+    start = time.monotonic()
+    ad.wait_for_quit(r)
+    os.close(r)
+    assert time.monotonic() - start < 5
 
 
 def test_plan_asks_for_missing_password():
