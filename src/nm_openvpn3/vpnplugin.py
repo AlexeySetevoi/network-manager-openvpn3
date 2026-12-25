@@ -71,6 +71,7 @@ class VpnPlugin:
         self._config = None
         self._got_ip4 = self._got_ip6 = False
         self._quit_id = 0
+        self._fail_stop_id = 0
         self._watch_id = 0
         node = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION)
         # GLib >= 2.84 has register_object_with_closures2; the older call is
@@ -122,7 +123,8 @@ class VpnPlugin:
             self._cancel_quit()
         elif state == NM.VpnServiceState.STOPPED:
             # Same as libnm with a watched peer: one process per activation.
-            GLib.idle_add(self._quit_idle)
+            self._cancel_quit()
+            self._quit_id = GLib.idle_add(self._quit_idle)
 
     def _emit(self, signal, *args):
         """Emits a signal; args are GLib.Variant values."""
@@ -178,8 +180,22 @@ class VpnPlugin:
 
     def _stop(self):
         self._set_state(NM.VpnServiceState.STOPPING)
-        self.do_disconnect()
+        self._clean_up()
         self._set_state(NM.VpnServiceState.STOPPED)
+
+    def _clean_up(self):
+        try:
+            self.do_disconnect()
+        except Exception:
+            log.exception("disconnecting failed")
+
+    def _fail_stop(self):
+        """Ends a failed Connect."""
+        if self._fail_stop_id:
+            GLib.source_remove(self._fail_stop_id)
+            self._fail_stop_id = 0
+            self._set_state(NM.VpnServiceState.STOPPED)
+        return GLib.SOURCE_REMOVE
 
     # -- D-Bus -------------------------------------------------------------
 
@@ -197,6 +213,10 @@ class VpnPlugin:
         except GLib.Error as e:
             invocation.return_dbus_error(ERROR_PREFIX + "Failed", e.message)
             return
+        except Exception as e:
+            log.exception("%s failed", method)
+            invocation.return_dbus_error(ERROR_PREFIX + "Failed", f"Internal error: {type(e).__name__}")
+            return
         invocation.return_value(result)
 
     @staticmethod
@@ -204,10 +224,11 @@ class VpnPlugin:
         try:
             return NM.SimpleConnection.new_from_dbus(variant)
         except GLib.Error as e:
-            raise PluginError("BadArguments", f"Invalid connection: {e.message}")
+            raise PluginError("BadArguments", f"Invalid connection: {e.message}") from None
 
     def _dispatch(self, method, params):
         if method in ("Connect", "ConnectInteractive"):
+            self._fail_stop()
             if self.state not in (NM.VpnServiceState.INIT, NM.VpnServiceState.STOPPED):
                 raise PluginError("WrongState", "A connection is already active")
             connection = self._connection(params.get_child_value(0))
@@ -216,9 +237,11 @@ class VpnPlugin:
             self._set_state(NM.VpnServiceState.STARTING)
             try:
                 self.do_connect(connection, interactive=(method == "ConnectInteractive"))
-            except (PluginError, GLib.Error) as e:
+            except Exception as e:
                 log.warning("connect failed: %s", e)
-                self._set_state(NM.VpnServiceState.STOPPED)
+                self._clean_up()
+                # Same as libnm: the error reply goes out before STOPPED.
+                self._fail_stop_id = GLib.idle_add(self._fail_stop)
                 raise
             return None
         if method == "NeedSecrets":

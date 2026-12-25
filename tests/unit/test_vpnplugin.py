@@ -20,6 +20,7 @@ class Recorder(vpnplugin.VpnPlugin):
         self.calls = []
         self.need = None
         self.connect_error = None
+        self.disconnect_error = None
         super().__init__(*a, **kw)
 
     def do_connect(self, connection, interactive):
@@ -35,6 +36,8 @@ class Recorder(vpnplugin.VpnPlugin):
 
     def do_disconnect(self):
         self.calls.append(("disconnect",))
+        if self.disconnect_error:
+            raise self.disconnect_error
 
 
 @pytest.fixture
@@ -78,8 +81,8 @@ def call(client, method, args=None, iface=vpnplugin.IFACE):
     ctx = GLib.MainContext.default()
     while not box:
         ctx.iteration(True)
-    res = client.call_finish(box[0])
     pump()
+    res = client.call_finish(box[0])
     return res.unpack() if res is not None else None
 
 
@@ -163,6 +166,73 @@ def test_connect_error_returns_dbus_error(env):
     with pytest.raises(GLib.Error, match="BadArguments"):
         call(client, "Connect", GLib.Variant.new_tuple(connection_variant()))
     assert plugin.state == S.STOPPED
+
+
+@pytest.mark.parametrize("cleanup_error", [None, RuntimeError("cleanup")])
+def test_unexpected_connect_error_is_answered_and_cleaned_up(env, caplog, cleanup_error):
+    plugin, client, signals = env
+    plugin.connect_error = ValueError("s3cret")
+    plugin.disconnect_error = cleanup_error
+    with pytest.raises(GLib.Error) as e:
+        call(client, "Connect", GLib.Variant.new_tuple(connection_variant()))
+    assert "VPN.Error.Failed" in e.value.message and "ValueError" in e.value.message
+    assert "s3cret" not in e.value.message
+    assert "Traceback" in caplog.text
+    assert plugin.calls[-1] == ("disconnect",)
+    assert states(signals) == [S.STARTING, S.STOPPED]
+
+
+def test_failed_cleanup_still_stops(env):
+    plugin, client, signals = env
+    call(client, "Connect", GLib.Variant.new_tuple(connection_variant()))
+    plugin.disconnect_error = RuntimeError("cleanup")
+    call(client, "Disconnect")
+    assert states(signals) == [S.STARTING, S.STOPPING, S.STOPPED]
+
+
+def failing_connect(client, plugin, then):
+    """Connect fails; @then runs between the error reply and STOPPED."""
+    order = []
+    client.signal_subscribe(None, vpnplugin.IFACE, "StateChanged", vpnplugin.PATH, None, 0,
+                            lambda *a: order.append(S(a[5].unpack()[0])))
+    plugin.connect_error = vpnplugin.PluginError("BadArguments", "no profile")
+    connect = GLib.Variant.new_tuple(connection_variant())
+
+    class Invocation:
+        def return_dbus_error(self, name, _message):
+            order.append(name.rsplit(".")[-1])
+            plugin.connect_error = None
+
+        def return_value(self, _value):
+            order.append("ok")
+
+    plugin._on_call(None, None, None, None, "Connect", connect, Invocation())
+    if then:
+        plugin._on_call(None, None, None, None, then, connect, Invocation())
+    pump()
+    return order
+
+
+def test_stopped_comes_after_the_error_reply(env):
+    plugin, client, _ = env
+    order = failing_connect(client, plugin, None)
+    assert order == ["BadArguments", S.STARTING, S.STOPPED]
+    assert plugin.state == S.STOPPED
+
+
+def test_disconnect_right_after_a_failed_connect(env):
+    plugin, client, _ = env
+    assert failing_connect(client, plugin, "Disconnect")[1] == "ok"
+    assert plugin.state == S.STOPPED
+
+
+def test_connect_right_after_a_failed_connect(env):
+    plugin, client, _ = env
+    quits = []
+    plugin.loop = type("Loop", (), {"quit": lambda self: quits.append(1)})()
+    order = failing_connect(client, plugin, "Connect")
+    assert order == ["BadArguments", "ok", S.STARTING, S.STOPPED, S.STARTING]
+    assert plugin.state == S.STARTING and quits == []
 
 
 def test_secrets_round_trip(env):
