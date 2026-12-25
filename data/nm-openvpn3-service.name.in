@@ -3,6 +3,8 @@ name=openvpn3
 service=org.freedesktop.NetworkManager.openvpn3
 program=@libexecdir@/nm-openvpn3-service
 supports-multiple-connections=true
+# The service reads no files named by a connection: the profile holds everything.
+supports-safe-private-file-access=true
 
 [libnm]
 plugin=libnm-vpn-plugin-openvpn3.so

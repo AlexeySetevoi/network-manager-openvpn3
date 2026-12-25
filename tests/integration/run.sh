@@ -54,8 +54,9 @@ install_packages() {
   log "Installing packages"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  if [ -z "$(apt-cache policy openvpn3-client | awk '/Candidate:/{print $2}' | grep -v none)" ]; then
+  if ! apt-cache policy openvpn3-client | grep 'Candidate:' | grep -qv none; then
     # Older releases: openvpn3 comes from the OpenVPN repository.
+    # shellcheck source=/dev/null
     . /etc/os-release
     apt-get install -y -qq curl gpg >/dev/null
     curl -fsSL https://packages.openvpn.net/packages-repo.gpg -o /etc/apt/keyrings/openvpn.asc
@@ -276,12 +277,13 @@ test_bad_password() {
 }
 
 test_agent_password() {
-  log "Password from a secret agent (not stored in the connection)"
+  log "Password from a secret agent (not stored in the connection), connection private to a user"
   write_profile "$WORK/it-agent.ovpn"
   import_profile "$WORK/it-agent.ovpn"
   [ "$(nmcli -g vpn.data connection show it-agent | grep -o 'password-flags = [0-9]')" = "password-flags = 1" ] \
     || fail "imported password is not agent-owned"
-  nmcli connection modify it-agent +vpn.data username=testuser
+  # GNOME Settings makes connections private to their user.
+  nmcli connection modify it-agent +vpn.data username=testuser connection.permissions "user:$NOBODY"
   printf 'vpn.secrets.password:testpass\n' > "$WORK/secrets"
   nmcli --wait 40 connection up it-agent passwd-file "$WORK/secrets" || fail "agent password flow failed"
   wait_for 30 "activated" is_activated it-agent
