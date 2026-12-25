@@ -45,7 +45,7 @@ struct _Openvpn3Editor {
     Row        password;
     Row        cert_pass;
     GtkWidget *show_passwords;
-    /* Copy of the edited setting, or of the one loaded from a file. */
+    /* Copy of the edited setting. */
     NMSettingVpn *s_vpn;
     char         *config;
 };
@@ -93,23 +93,42 @@ refresh_profile(Openvpn3Editor *self)
     row_set_visible(&self->cert_pass, has_data(self->s_vpn, OPENVPN3_KEY_CERT_PASS "-flags"));
 }
 
+/* Data that follows from the profile, next to what openvpn3_setting_set_profile() sets. */
+static const char *const profile_keys[] = {
+    OPENVPN3_KEY_USERNAME,
+    OPENVPN3_KEY_PASSWORD "-flags",
+    OPENVPN3_KEY_CHALLENGE "-flags",
+    OPENVPN3_KEY_CERT_PASS "-flags",
+};
+
 static void
 load_profile(Openvpn3Editor *self, const char *path)
 {
     g_autoptr(GError) error      = NULL;
     g_autoptr(Openvpn3Profile) p = openvpn3_profile_load(path, &error);
     g_autoptr(NMConnection) con  = NULL;
-    NMSettingSecretFlags flags   = openvpn3_setting_get_profile_flags(self->s_vpn);
+    NMSettingVpn *imported;
 
     if (!p) {
         gtk_label_set_text(GTK_LABEL(self->status_label), error->message);
         return;
     }
-    /* The same connection nmcli would import, keeping where the profile is kept. */
-    con = openvpn3_connection_from_profile(p, "import");
-    g_clear_object(&self->s_vpn);
-    self->s_vpn = NM_SETTING_VPN(nm_setting_duplicate(NM_SETTING(nm_connection_get_setting_vpn(con))));
-    openvpn3_setting_set_profile(self->s_vpn, p->config, flags);
+    /* What nmcli would import, in place: keys this editor does not know stay,
+     * and so does where the profile is kept. */
+    con      = openvpn3_connection_from_profile(p, "import");
+    imported = nm_connection_get_setting_vpn(con);
+    for (guint i = 0; i < G_N_ELEMENTS(profile_keys); i++) {
+        const char *value = nm_setting_vpn_get_data_item(imported, profile_keys[i]);
+
+        if (value)
+            nm_setting_vpn_add_data_item(self->s_vpn, profile_keys[i], value);
+        else
+            nm_setting_vpn_remove_data_item(self->s_vpn, profile_keys[i]);
+    }
+    /* Saving stores them again from the fields still shown. */
+    nm_setting_vpn_remove_secret(self->s_vpn, OPENVPN3_KEY_PASSWORD);
+    nm_setting_vpn_remove_secret(self->s_vpn, OPENVPN3_KEY_CERT_PASS);
+    openvpn3_setting_set_profile(self->s_vpn, p->config, openvpn3_setting_get_profile_flags(self->s_vpn));
     g_free(self->config);
     self->config = g_steal_pointer(&p->config);
     if (p->username)
@@ -120,6 +139,14 @@ load_profile(Openvpn3Editor *self, const char *path)
     changed(self);
 }
 
+/* The host may have closed the page while the file dialog was open. */
+static void
+profile_picked(Openvpn3Editor *self, const char *path)
+{
+    if (path && gtk_widget_get_parent(self->root))
+        load_profile(self, path);
+}
+
 #if GTK_CHECK_VERSION(4, 10, 0)
 static void
 profile_chosen(GObject *source, GAsyncResult *res, gpointer user_data)
@@ -128,8 +155,7 @@ profile_chosen(GObject *source, GAsyncResult *res, gpointer user_data)
     g_autoptr(GFile) file   = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), res, NULL);
     g_autofree char *path   = file ? g_file_get_path(file) : NULL;
 
-    if (path)
-        load_profile(self, path);
+    profile_picked(self, path);
     g_object_unref(self);
 }
 
@@ -141,8 +167,8 @@ choose_profile(GtkButton *button, Openvpn3Editor *self)
     g_autoptr(GListStore) filters   = g_list_store_new(GTK_TYPE_FILE_FILTER);
 
     gtk_file_filter_set_name(filter, "OpenVPN profiles");
-    gtk_file_filter_add_pattern(filter, "*.ovpn");
-    gtk_file_filter_add_pattern(filter, "*.conf");
+    gtk_file_filter_add_suffix(filter, "ovpn");
+    gtk_file_filter_add_suffix(filter, "conf");
     g_list_store_append(filters, filter);
     gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
     gtk_file_dialog_set_title(dialog, "Choose an OpenVPN profile");
@@ -161,14 +187,16 @@ choose_profile(GtkButton *button, Openvpn3Editor *self)
 
     gtk_file_filter_set_name(filter, "OpenVPN profiles");
     gtk_file_filter_add_pattern(filter, "*.ovpn");
+    gtk_file_filter_add_pattern(filter, "*.OVPN");
     gtk_file_filter_add_pattern(filter, "*.conf");
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser), filter);
+    g_object_ref(self);
     if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT) {
         g_autofree char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
-        if (path)
-            load_profile(self, path);
+        profile_picked(self, path);
     }
     g_object_unref(chooser);
+    g_object_unref(self);
 }
 #endif
 
@@ -249,7 +277,7 @@ build_ui(Openvpn3Editor *self, NMConnection *connection)
     gtk_widget_set_hexpand(self->status_label, TRUE);
     box_append(profile, self->status_label);
     box_append(profile, button);
-    g_signal_connect(button, "clicked", G_CALLBACK(choose_profile), self);
+    g_signal_connect_object(button, "clicked", G_CALLBACK(choose_profile), self, 0);
     add_row(self, GTK_GRID(grid), 0, "_Profile", profile, &profile_row);
     gtk_label_set_mnemonic_widget(GTK_LABEL(profile_row.label), button);
 
@@ -263,7 +291,7 @@ build_ui(Openvpn3Editor *self, NMConnection *connection)
     add_row(self, GTK_GRID(grid), 4, "Private _key passphrase", secret_entry(), &self->cert_pass);
     self->show_passwords = gtk_check_button_new_with_mnemonic("Sho_w passwords");
     gtk_grid_attach(GTK_GRID(grid), self->show_passwords, 1, 5, 1, 1);
-    g_signal_connect(self->show_passwords, "toggled", G_CALLBACK(show_passwords_toggled), self);
+    g_signal_connect_object(self->show_passwords, "toggled", G_CALLBACK(show_passwords_toggled), self, 0);
 
     self->s_vpn  = s_vpn ? NM_SETTING_VPN(nm_setting_duplicate(NM_SETTING(s_vpn))) : NM_SETTING_VPN(nm_setting_vpn_new());
     self->config = openvpn3_setting_get_profile(self->s_vpn);
@@ -272,9 +300,9 @@ build_ui(Openvpn3Editor *self, NMConnection *connection)
     setup_secret(&self->password, self->s_vpn, OPENVPN3_KEY_PASSWORD, NM_SETTING_SECRET_FLAG_AGENT_OWNED);
     setup_secret(&self->cert_pass, self->s_vpn, OPENVPN3_KEY_CERT_PASS, NM_SETTING_SECRET_FLAG_AGENT_OWNED);
 
-    g_signal_connect_swapped(self->username.entry, "changed", G_CALLBACK(changed), self);
-    g_signal_connect_swapped(self->password.entry, "changed", G_CALLBACK(changed), self);
-    g_signal_connect_swapped(self->cert_pass.entry, "changed", G_CALLBACK(changed), self);
+    g_signal_connect_object(self->username.entry, "changed", G_CALLBACK(changed), self, G_CONNECT_SWAPPED);
+    g_signal_connect_object(self->password.entry, "changed", G_CALLBACK(changed), self, G_CONNECT_SWAPPED);
+    g_signal_connect_object(self->cert_pass.entry, "changed", G_CALLBACK(changed), self, G_CONNECT_SWAPPED);
 
 #if !GTK_CHECK_VERSION(4, 0, 0)
     gtk_widget_show_all(grid);
