@@ -223,6 +223,28 @@ def test_export_without_secret_profile_explains(plugin, tmp_path):
         plugin.export(str(tmp_path / "y-out.ovpn"), con)
 
 
+def test_export_replaces_a_symlink_only(plugin, tmp_path):
+    con = plugin.import_(write(tmp_path, "x.ovpn", "client\nremote vpn.example.net\n"))
+    target, link = tmp_path / "target", tmp_path / "link.ovpn"
+    target.write_text("old")
+    target.chmod(0o644)
+    link.symlink_to(target)
+    assert plugin.export(str(link), con)
+    assert target.read_text() == "old" and stat.S_IMODE(target.stat().st_mode) == 0o644
+    assert not link.is_symlink() and stat.S_IMODE(link.stat().st_mode) == 0o600
+
+
+def test_export_to_a_directory_is_refused(plugin, tmp_path):
+    con = plugin.import_(write(tmp_path, "x.ovpn", "client\nremote vpn.example.net\n"))
+    out = tmp_path / "dir"
+    out.mkdir(mode=0o755)
+    (tmp_path / "link").symlink_to(out)
+    for path in (out, tmp_path / "link"):
+        with pytest.raises(GLib.Error, match="not a regular file"):
+            plugin.export(str(path), con)
+    assert stat.S_IMODE(out.stat().st_mode) == 0o755
+
+
 EXPECTED = os.path.join(os.path.dirname(__file__), "..", "conformance", "expected")
 PROFILES = os.path.join(os.path.dirname(__file__), "..", "conformance", "profiles")
 
