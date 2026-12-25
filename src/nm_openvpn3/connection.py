@@ -5,7 +5,6 @@ The C side (libnm-plugin/ovpn-import.c) writes it, this module reads it.
 """
 
 import base64
-import binascii
 
 import gi
 
@@ -88,8 +87,8 @@ def read_profile(get_data, get_secret):
         return None
     try:
         return base64.b64decode(value, validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError):
-        raise FormatError("The stored OpenVPN profile is corrupt")
+    except ValueError:
+        raise FormatError("The stored OpenVPN profile is corrupt") from None
 
 
 def setting_profile(s_vpn):

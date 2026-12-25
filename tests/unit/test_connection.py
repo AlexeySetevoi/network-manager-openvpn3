@@ -71,3 +71,9 @@ def test_challenge_must_never_be_stored():
     s = fixture("system-userpass")
     s.add_data_item("challenge-response-flags", "0")
     assert any("challenge-response-flags" in p for p in conncheck.problems(s))
+
+
+@pytest.mark.parametrize("value", ["!!!", "\u044f", "/w=="])
+def test_corrupt_profile(value):
+    with pytest.raises(fmt.FormatError):
+        fmt.read_profile({"profile": value}.get, {}.get)
