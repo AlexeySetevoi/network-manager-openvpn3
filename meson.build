@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 project('network-manager-openvpn3', 'c',
-  version: '0.2.0',
+  version: '0.2.1',
   license: 'GPL-2.0-or-later',
   meson_version: '>= 1.0',
   default_options: ['c_std=gnu11', 'warning_level=2'])

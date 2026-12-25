@@ -124,7 +124,8 @@ After that the connection is in the VPN menu of Quick Settings.
   password): the login page opens in the browser of the user at the desktop
   (the active graphical session), who must be among the users of
   `connection.permissions` if that is set, and the connection completes
-  once the login is done there. NetworkManager gives a VPN 60 seconds to
+  once the login is done there. A server can open at most 3 pages a
+  minute. NetworkManager gives a VPN 60 seconds to
   come up by default; for slow logins raise it, e.g.
   `nmcli connection modify office vpn.timeout 180`.
 - Client certificates: PEM `cert`/`key`, encrypted private keys and PKCS#12

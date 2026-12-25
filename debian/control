@@ -35,7 +35,6 @@ Depends: ${shlibs:Depends},
          python3-cryptography,
          gir1.2-nm-1.0,
          iproute2,
-         libglib2.0-bin,
          systemd
 Suggests: network-manager-openvpn3-gnome
 Description: network management framework (OpenVPN 3 plugin core)
