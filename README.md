@@ -55,9 +55,10 @@ first. Tested with openvpn3 v24.1 (Debian 13) and v27; older versions are
 not supported (CVE-2025-3908).
 
 Update openvpn3 to v27.2 or later where it is available: before it, the
-OpenVPN 3 Core library (3.4 to 3.11.7) does not enforce `remote-cert-tls`
+OpenVPN 3 Core library (before 3.11.8) does not enforce `remote-cert-tls`
 ([CVE-2026-106017](https://github.com/OpenVPN/openvpn3-linux/releases/tag/v27.2)),
-so another client's certificate from the same CA can pass for the server's.
+so any certificate from the same CA without an extended key usage, a
+client's included, can pass for the server's.
 With an older version, have `verify-x509-name` with the server's name in the
 profile.
 
@@ -103,8 +104,8 @@ After that the connection is in the VPN menu of Quick Settings.
 - Files referenced by the profile (`ca`, `cert`, `key`, `tls-auth`,
   `tls-crypt`, `auth-user-pass` …) are read once at import and stored inside
   the connection, the original files are no longer needed. The file
-  `auth-user-pass` names has to be in the profile's directory or below it;
-  the import refuses any other. Keep profiles from others in a directory of
+  `auth-user-pass` names has to be in the profile's directory or below it,
+  named by a relative path; the import refuses any other. Keep profiles from others in a directory of
   their own: one saved straight into your home directory can still name the
   files there.
 - The profile, private key included, is a NetworkManager secret: root and

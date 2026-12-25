@@ -80,7 +80,10 @@ def _save(con):
 
 
 def main():
-    client = NM.Client.new(None)
+    try:
+        client = NM.Client.new(None)
+    except GLib.Error as e:
+        sys.exit(f"nm-openvpn3: cannot reach NetworkManager: {e.message}")
     if not client.get_nm_running():
         sys.exit("nm-openvpn3: NetworkManager is not running")
     moved, failed = migrate(client.get_connections(), _fetch_secrets, _save)

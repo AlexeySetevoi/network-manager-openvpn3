@@ -6,7 +6,7 @@ network-manager-openvpn3 (0.2.1) unstable; urgency=high
     Open at most 3 pages a minute, only for a logged-in user the
     connection's permissions allow, and without blocking the service.
   * Import: take the file auth-user-pass names only from the profile's
-    directory; a profile could make any of the user's files the username
+    directory and by a relative path; a profile could make any of the user's files the username
     sent to its server. Refuse devices, FIFOs, files over 1 MiB, text that
     is not UTF-8 and files that would inject directives.
   * Import: keep spaces in passwords; accept a byte order mark, [inline]

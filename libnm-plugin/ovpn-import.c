@@ -157,8 +157,8 @@ read_credentials(const char *base_dir, const char *ref, GError **error)
     }
     if (outside) {
         g_set_error(error, NM_CONNECTION_ERROR, NM_CONNECTION_ERROR_INVALID_PROPERTY,
-                    "auth-user-pass %s is outside the profile's directory: put the file next to the profile "
-                    "and use only its name",
+                    "auth-user-pass %s: the file has to be in the profile's directory, named by a relative path; "
+                    "put it next to the profile and use only its name",
                     ref);
         return NULL;
     }
