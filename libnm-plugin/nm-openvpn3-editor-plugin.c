@@ -111,9 +111,10 @@ export_to_file(NMVpnEditorPlugin *plugin, const char *path, NMConnection *connec
     }
     /* Credentials stay in NetworkManager, the exported profile asks for
      * them; the private key is still in it. GLib keeps the mode of a file
-     * it replaces, so tighten that first; a symlink is replaced itself. */
-    if (g_file_test(path, G_FILE_TEST_EXISTS) && !g_file_test(path, G_FILE_TEST_IS_SYMLINK)
-        && g_chmod(path, 0600) < 0) {
+     * it replaces, so tighten that first.  Newer GLib takes the mode from a
+     * symlink's target: replace the link itself. */
+    if ((g_file_test(path, G_FILE_TEST_IS_SYMLINK) ? g_unlink(path) : g_chmod(path, 0600)) < 0
+        && errno != ENOENT) {
         int err = errno;
 
         g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(err), "Cannot restrict %s: %s", path,
