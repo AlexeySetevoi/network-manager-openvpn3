@@ -26,23 +26,30 @@ _EVENT_TEXT = {
 }
 _URL = re.compile(r"https?://\S+")
 
+# After these the tunnel is not coming back; none of them occurs while reconnecting.
+_FATAL = (ov3.CFG_ERROR, ov3.CONN_DISCONNECTED, ov3.CONN_FAILED, ov3.CONN_DONE,
+          ov3.PROC_STOPPED, ov3.PROC_KILLED)
+
 
 def get_profile(s_vpn):
     try:
         return fmt.setting_profile(s_vpn)
     except fmt.FormatError as e:
-        raise PluginError("BadArguments", str(e))
+        raise PluginError("BadArguments", str(e)) from None
 
 
 def _secret_flags(s_vpn, key):
     try:
         return fmt.secret_flags(s_vpn.get_data_item, key)
     except fmt.FormatError as e:
-        raise PluginError("BadArguments", str(e))
+        raise PluginError("BadArguments", str(e)) from None
 
 
 def _url_host(url):
-    return urllib.parse.urlsplit(url).hostname or "?"
+    try:
+        return urllib.parse.urlsplit(url).hostname or "?"
+    except ValueError:
+        return "?"
 
 
 def _redact(text):
@@ -63,7 +70,7 @@ class Tunnel:
         self.connected_once = False
         self.stopping = False
         self.failed = False
-        self.ended = False
+        self._asked = None
         self._last_status = None
         self._last_log = None
         self._last_event = None
@@ -87,12 +94,12 @@ class Tunnel:
             profile = self._profile_for_openvpn3()
         except pki.WrongPassphrase:
             if not self.interactive:
-                raise PluginError("BadArguments", "Wrong or missing passphrase for the PKCS#12 bundle")
+                raise PluginError("BadArguments", "Wrong or missing passphrase for the PKCS#12 bundle") from None
             # Ask once Connect has returned; the session starts in new_secrets().
             GLib.idle_add(self._ask_cert_pass)
             return
         except pki.InvalidBundle as e:
-            raise PluginError("BadArguments", str(e))
+            raise PluginError("BadArguments", str(e)) from None
         self._start_session(profile)
 
     def _ask_cert_pass(self):
@@ -105,6 +112,13 @@ class Tunnel:
         return self.config
 
     def _start_session(self, profile):
+        try:
+            self._import_and_start(profile)
+        except Exception:
+            self.stop()
+            raise
+
+    def _import_and_start(self, profile):
         self.config_path = self.client.import_config(self.name, profile)
         # Subscribe before NewTunnel: early status changes must not be lost.
         # StatusChange reaches us through the log service once LogForward is
@@ -119,27 +133,25 @@ class Tunnel:
         self.session = self.client.new_tunnel(self.config_path)
         log.info("session %s created", self.session.path)
         self.session.log_forward(True)
-        major, minor, msg = self.session.prop("status")
-        self._on_status(major, minor, msg)
+        self._on_status(*self.session.prop("status"))
 
     def stop(self):
         if self.stopping:
             return
         self.stopping = True
-        if not self.failed and not self.connected_once:
-            log.info("stopped before connecting, %s", self._last_words())
-        if self.session is not None and not self.ended:
-            try:
+        try:
+            if self.session is not None:
                 self.session.disconnect()
-            except GLib.Error as e:
-                # The session is already gone when the backend exited on its own.
-                log.info("disconnect: %s", e.message)
-        self._cleanup()
-
-    def _cleanup(self):
+            elif self.config_path is not None:
+                self.client.remove_config(self.config_path)
+        except GLib.Error as e:
+            # After some failures openvpn3 removes the session itself.
+            log.info("disconnect: %s", e.message)
         for sid in self._sub_ids:
             self.client.bus.signal_unsubscribe(sid)
         self._sub_ids.clear()
+        if not self.failed and not self.connected_once:
+            log.info("stopped before connecting, %s", self._last_words())
 
     # -- openvpn3 events ---------------------------------------------------
 
@@ -171,7 +183,7 @@ class Tunnel:
             self._last_event = message
 
     def _last_words(self):
-        status = "status %d/%d" % self._last_status[:2] if self._last_status else "no status"
+        status = "status {}/{}".format(*self._last_status) if self._last_status else "no status"
         if self._last_log:
             return f"{status}, last openvpn3 message: {_redact(self._last_log)}"
         return status
@@ -192,13 +204,9 @@ class Tunnel:
         if (major, minor, msg) == self._last_status:
             return
         self._last_status = (major, minor, msg)
-        is_url = major == ov3.MAJOR_SESSION and minor == ov3.SESS_AUTH_URL
+        is_url = minor == ov3.SESS_AUTH_URL
         # The login URL carries a one-time token: keep it out of the journal.
         log.info("status %d/%d %s", major, minor, _url_host(msg) if is_url else msg)
-        if (major == ov3.MAJOR_CONNECTION and minor in (ov3.CONN_DISCONNECTED, ov3.CONN_DONE)) \
-                or (major == ov3.MAJOR_PROCESS and minor in (ov3.PROC_STOPPED, ov3.PROC_KILLED)):
-            # The backend is gone, there is nothing left to disconnect.
-            self.ended = True
         if self.stopping:
             return
         if is_url:
@@ -209,14 +217,11 @@ class Tunnel:
             self._ready_and_connect()
         elif minor == ov3.CFG_REQUIRE_USER:
             self._provide_inputs()
-        elif major == ov3.MAJOR_CONNECTION and minor == ov3.CONN_CONNECTED:
+        elif minor == ov3.CONN_CONNECTED:
             self._report_connected()
-        elif major == ov3.MAJOR_CONNECTION and minor == ov3.CONN_AUTH_FAILED:
+        elif minor == ov3.CONN_AUTH_FAILED:
             self._fail(NM.VpnPluginFailure.LOGIN_FAILED, self._reason(msg, "Authentication failed"))
-        elif (major == ov3.MAJOR_CONNECTION
-              and minor in (ov3.CONN_FAILED, ov3.CONN_DISCONNECTED, ov3.CONN_DONE)) \
-                or (major == ov3.MAJOR_PROCESS and minor in (ov3.PROC_STOPPED, ov3.PROC_KILLED)) \
-                or major == ov3.MAJOR_CFG_ERROR:
+        elif minor in _FATAL:
             self._fail(NM.VpnPluginFailure.CONNECT_FAILED, self._reason(msg, "Connection failed"))
 
     def _open_login_url(self, url):
@@ -292,16 +297,20 @@ class Tunnel:
         return None
 
     def _ask(self, hints, message):
-        log.info("requesting secrets from NetworkManager: %s", ", ".join(hints))
         if not self.interactive:
             self._fail(NM.VpnPluginFailure.LOGIN_FAILED,
                        f"Interactive authentication required: {message}")
             return None
+        if self._asked == (message, hints):
+            return None  # still waiting for the answer
+        self._asked = (message, hints)
+        log.info("requesting secrets from NetworkManager: %s", ", ".join(hints))
         # NetworkManager adds the message to the hints itself (x-vpn-message:).
         self.plugin.request_secrets(message, hints)
         return None
 
     def new_secrets(self, connection):
+        self._asked = None
         self.update_connection(connection)
         if self.session is None:
             # Waiting for the PKCS#12 passphrase before any session exists.
@@ -309,6 +318,9 @@ class Tunnel:
                 profile = self._profile_for_openvpn3()
             except pki.WrongPassphrase:
                 self._fail(NM.VpnPluginFailure.LOGIN_FAILED, "Wrong passphrase for the PKCS#12 bundle")
+                return
+            except pki.InvalidBundle as e:
+                self._fail(NM.VpnPluginFailure.LOGIN_FAILED, str(e))
                 return
             self._start_session(profile)
             return
@@ -361,6 +373,9 @@ class Plugin(VpnPlugin):
             raise PluginError("BadArguments", _no_profile(s_vpn))
         if ovpn.needs_user_pass(config) and not s_vpn.get_data_item(fmt.KEY_USERNAME):
             raise PluginError("BadArguments", "The profile requires a username")
+        if not fmt.profile_is_secret(s_vpn.get_data_item):
+            log.warning("every local user can read the profile of '%s'; "
+                        "run /usr/libexec/nm-openvpn3-migrate as root to protect it", connection.get_id())
         self.tunnel = Tunnel(self, self.client_factory(), connection, interactive)
         self.tunnel.start()
 
@@ -384,13 +399,15 @@ class Plugin(VpnPlugin):
                 if pki.needs_passphrase(config):
                     return NM.SETTING_VPN_SETTING_NAME
             except pki.InvalidBundle as e:
-                raise PluginError("BadArguments", str(e))
+                raise PluginError("BadArguments", str(e)) from None
         return None
 
     def do_new_secrets(self, connection):
+        if self.tunnel is None:
+            raise PluginError("WrongState", "No connection in progress")
         self.tunnel.new_secrets(connection)
 
     def do_disconnect(self):
-        if self.tunnel is not None:
-            self.tunnel.stop()
-            self.tunnel = None
+        tunnel, self.tunnel = self.tunnel, None
+        if tunnel is not None:
+            tunnel.stop()

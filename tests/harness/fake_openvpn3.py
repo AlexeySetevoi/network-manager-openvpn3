@@ -41,14 +41,16 @@ class FakeSession:
         self.inputs = []
         self.provided = {}
         self.need_creds = False
+        self.log_forward_error = None
 
     def prop(self, name):
-        return {"status": (ov3.MAJOR_SESSION, ov3.SESS_NEW, ""),
+        return {"status": (3, ov3.SESS_NEW, ""),
                 "device_name": "tun7",
                 "connected_to": ("tcp", "203.0.113.10", 1194)}[name]
 
     def log_forward(self, enable):
-        pass
+        if self.log_forward_error:
+            raise self.log_forward_error
 
     def ready(self):
         self.calls.append("ready")
@@ -74,12 +76,19 @@ class FakeClient:
         self.bus = FakeBus()
         self.session = FakeSession(self)
         self.imported = []
+        self.removed = []
+        self.tunnel_error = None
 
     def import_config(self, name, text):
         self.imported.append((name, text))
         return "/net/openvpn/v3/configuration/cfg0"
 
+    def remove_config(self, path):
+        self.removed.append(path)
+
     def new_tunnel(self, _path):
+        if self.tunnel_error:
+            raise self.tunnel_error
         return self.session
 
     def netcfg_dns(self, _device):
@@ -124,15 +133,15 @@ def fake_snapshot(monkeypatch):
     monkeypatch.setattr(ipconfig, "snapshot", snap)
 
 
-def start(con, interactive=False):
-    client, plugin = FakeClient(), FakePlugin()
+def start(con, interactive=False, client=None):
+    client, plugin = client or FakeClient(), FakePlugin()
     t = service.Tunnel(plugin, client, con, interactive)
     plugin.tunnel = t
     t.start()
     return t, client, plugin
 
 
-def status(client, major, minor, msg=""):
+def status(client, minor, msg="", major=2):
     client.bus.emit("StatusChange", SESSION_PATH, GLib.Variant("(uus)", (major, minor, msg)))
 
 
@@ -174,7 +183,7 @@ def activate(con, answers):
             client.session.inputs.append((ov3.ATTN_CREDENTIALS, ov3.GRP_CHALLENGE_STATIC, 2,
                                           "static_challenge", "Enter OTP", False))
         client.session.need_creds = True
-        status(client, ov3.MAJOR_CONNECTION, ov3.CFG_REQUIRE_USER)
+        status(client, ov3.CFG_REQUIRE_USER)
         requests = [e for e in plugin.events if e[0] == "secrets"]
         for _, _message, hints in requests:
             asked.append(hints)
@@ -184,6 +193,6 @@ def activate(con, answers):
                     answer.get_setting_vpn().add_secret(key, answers[key])
             t.new_secrets(answer)
     else:
-        status(client, ov3.MAJOR_CONNECTION, ov3.CFG_OK)
-    status(client, ov3.MAJOR_CONNECTION, ov3.CONN_CONNECTED)
+        status(client, ov3.CFG_OK)
+    status(client, ov3.CONN_CONNECTED)
     return client, plugin, asked
