@@ -31,9 +31,7 @@ typedef struct {
 void openvpn3_profile_free(Openvpn3Profile *p);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(Openvpn3Profile, openvpn3_profile_free)
 
-/* Normalizes profile text; file references are resolved against @base_dir. */
-Openvpn3Profile *openvpn3_profile_parse(const char *text, const char *base_dir, GError **error);
-
+/* Reads and normalizes a profile. */
 Openvpn3Profile *openvpn3_profile_load(const char *path, GError **error);
 
 /* Builds a new VPN connection named after the file. */
