@@ -23,64 +23,39 @@ PROPS_IF = "org.freedesktop.DBus.Properties"
 CALL_TIMEOUT_MS = 30_000
 ACTIVATION_WAIT_S = 10
 
-# StatusMajor
-MAJOR_CFG_ERROR = 1
-MAJOR_CONNECTION = 2
-MAJOR_SESSION = 3
-MAJOR_PKCS11 = 4
-MAJOR_PROCESS = 5
-
-# StatusMinor
+# StatusMinor. The numbers are unique across the StatusMajor groups.
 CFG_ERROR = 1
 CFG_OK = 2
-CFG_INLINE_MISSING = 3
 CFG_REQUIRE_USER = 4
-CONN_INIT = 5
 CONN_CONNECTING = 6
 CONN_CONNECTED = 7
-CONN_DISCONNECTING = 8
 CONN_DISCONNECTED = 9
 CONN_FAILED = 10
 CONN_AUTH_FAILED = 11
 CONN_RECONNECTING = 12
-CONN_PAUSING = 13
-CONN_PAUSED = 14
-CONN_RESUMING = 15
 CONN_DONE = 16
 SESS_NEW = 17
-SESS_BACKEND_COMPLETED = 18
-SESS_REMOVED = 19
-SESS_AUTH_USERPASS = 20
-SESS_AUTH_CHALLENGE = 21
 SESS_AUTH_URL = 22
-PROC_STARTED = 27
 PROC_STOPPED = 28
 PROC_KILLED = 29
 
 # ClientAttentionType
 ATTN_CREDENTIALS = 1
-ATTN_PKCS11 = 2
-ATTN_ACCESS_PERM = 3
 
 # ClientAttentionGroup
 GRP_USER_PASSWORD = 1
-GRP_HTTP_PROXY_CREDS = 2
 GRP_PK_PASSPHRASE = 3
 GRP_CHALLENGE_STATIC = 4
 GRP_CHALLENGE_DYNAMIC = 5
-GRP_CHALLENGE_AUTH_PENDING = 6
-GRP_PKCS11_SIGN = 7
-GRP_PKCS11_DECRYPT = 8
-GRP_OPEN_URL = 9
 
 
 class Client:
     def __init__(self, bus=None):
         self.bus = bus or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
 
-    def call(self, service, path, iface, method, args=None, reply=None):
+    def call(self, service, path, iface, method, args=None, reply=None, starting=False):
         # A service started by D-Bus activation owns its name a moment before
-        # it exports its objects; retry that window instead of failing.
+        # it exports its objects; with @starting retry that window instead of failing.
         deadline = time.monotonic() + ACTIVATION_WAIT_S
         while True:
             try:
@@ -88,10 +63,10 @@ class Client:
                                          Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None)
                 return res.unpack() if res is not None else None
             except GLib.Error as e:
-                starting = Gio.DBusError.get_remote_error(e) in (
+                missing = Gio.DBusError.get_remote_error(e) in (
                     "org.freedesktop.DBus.Error.UnknownMethod",
                     "org.freedesktop.DBus.Error.UnknownObject") and "does not exist" in e.message
-                if not starting or time.monotonic() > deadline:
+                if not (starting and missing) or time.monotonic() > deadline:
                     raise
                 time.sleep(0.2)
 
@@ -104,7 +79,7 @@ class Client:
         """Import a single-use, non-persistent config; returns its object path."""
         (path,) = self.call(CONFIG_SVC, CONFIG_PATH, CONFIG_SVC, "Import",
                             GLib.Variant("(ssbb)", (name, text, True, False)),
-                            GLib.VariantType("(o)"))
+                            GLib.VariantType("(o)"), starting=True)
         return path
 
     def remove_config(self, path):
@@ -112,13 +87,14 @@ class Client:
 
     def new_tunnel(self, config_path):
         (path,) = self.call(SESSIONS_SVC, SESSIONS_PATH, SESSIONS_SVC, "NewTunnel",
-                            GLib.Variant("(o)", (config_path,)), GLib.VariantType("(o)"))
+                            GLib.Variant("(o)", (config_path,)), GLib.VariantType("(o)"),
+                            starting=True)
         return Session(self, path)
 
     def netcfg_dns(self, device):
         """DNS servers and search domains netcfg holds for the device."""
         (paths,) = self.call(NETCFG_SVC, NETCFG_PATH, NETCFG_SVC, "FetchInterfaceList",
-                             None, GLib.VariantType("(ao)"))
+                             None, GLib.VariantType("(ao)"), starting=True)
         for p in paths:
             if self.get(NETCFG_SVC, p, NETCFG_SVC, "device_name") == device:
                 return (list(self.get(NETCFG_SVC, p, NETCFG_SVC, "dns_name_servers")),
@@ -135,25 +111,22 @@ def netcfg_manages_dns(path=NETCFG_CONFIG):
         with open(path) as f:
             # The file is JSON with // comment lines.
             text = "".join(line for line in f if not line.lstrip().startswith("//"))
-    except FileNotFoundError:
+        cfg = json.loads(text) if text.strip() else {}
+    except (OSError, ValueError):
         return False
-    cfg = json.loads(text) if text.strip() else {}
-    return bool(cfg.get("systemd_resolved") or cfg.get("resolv_conf"))
+    return isinstance(cfg, dict) and bool(cfg.get("systemd_resolved") or cfg.get("resolv_conf"))
 
 
 class Session:
-    IFACE = SESSIONS_SVC
-
     def __init__(self, client, path):
         self.client = client
         self.path = path
-        self._subs = []
 
-    def _call(self, method, args=None, reply=None):
-        return self.client.call(SESSIONS_SVC, self.path, self.IFACE, method, args, reply)
+    def _call(self, method, args=None, reply=None, starting=False):
+        return self.client.call(SESSIONS_SVC, self.path, SESSIONS_SVC, method, args, reply, starting)
 
     def prop(self, name):
-        return self.client.get(SESSIONS_SVC, self.path, self.IFACE, name)
+        return self.client.get(SESSIONS_SVC, self.path, SESSIONS_SVC, name)
 
     def ready(self):
         self._call("Ready")
@@ -183,9 +156,7 @@ class Session:
         """Makes this D-Bus client a recipient of the session's signals.
 
         The session manager sends StatusChange/Log only to registered
-        front-ends, not as a broadcast.
+        front-ends, not as a broadcast. This is the first call to a new
+        session: NewTunnel may return before the session object exists.
         """
-        self._call("LogForward", GLib.Variant("(b)", (enable,)))
-
-    def access_grant(self, uid):
-        self._call("AccessGrant", GLib.Variant("(u)", (uid,)))
+        self._call("LogForward", GLib.Variant("(b)", (enable,)), starting=True)

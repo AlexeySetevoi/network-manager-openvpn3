@@ -20,8 +20,8 @@ import gi  # noqa: E402
 gi.require_version("NM", "1.0")
 from gi.repository import GLib, NM  # noqa: E402
 
+import conncheck  # noqa: E402
 import nmjson  # noqa: E402
-from nm_openvpn3 import connection as fmt  # noqa: E402
 
 
 def from_nm(ref):
@@ -52,7 +52,7 @@ def main():
         sys.exit(__doc__)
     ref = sys.argv[1]
     con, with_secrets = from_file(ref) if os.path.exists(ref) else from_nm(ref)
-    problems = fmt.validate(con.get_setting_vpn(), with_secrets=with_secrets)
+    problems = conncheck.problems(con.get_setting_vpn(), with_secrets=with_secrets)
     for p in problems:
         print(f"{con.get_id()}: {p}")
     if not problems:

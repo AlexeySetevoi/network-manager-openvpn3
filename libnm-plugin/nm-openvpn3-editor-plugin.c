@@ -38,10 +38,10 @@ static NMConnection *
 import_from_file(NMVpnEditorPlugin *plugin, const char *path, GError **error)
 {
     g_autoptr(Openvpn3Profile) p = NULL;
-    g_autofree char *base        = NULL;
-    char *dot;
+    g_autofree char *base        = g_path_get_basename(path);
+    char *dot                    = strrchr(base, '.');
 
-    if (!g_str_has_suffix(path, ".ovpn") && !g_str_has_suffix(path, ".conf")) {
+    if (!dot || (g_ascii_strcasecmp(dot, ".ovpn") != 0 && g_ascii_strcasecmp(dot, ".conf") != 0)) {
         g_set_error_literal(error, NM_CONNECTION_ERROR, NM_CONNECTION_ERROR_FAILED,
                             "Not an OpenVPN profile (expected .ovpn or .conf)");
         return NULL;
@@ -49,9 +49,7 @@ import_from_file(NMVpnEditorPlugin *plugin, const char *path, GError **error)
     p = openvpn3_profile_load(path, error);
     if (!p)
         return NULL;
-    base = g_path_get_basename(path);
-    dot  = strrchr(base, '.');
-    if (dot)
+    if (dot != base) /* ".ovpn" would leave no name */
         *dot = '\0';
     return openvpn3_connection_from_profile(p, base);
 }
@@ -107,10 +105,16 @@ export_to_file(NMVpnEditorPlugin *plugin, const char *path, NMConnection *connec
                                 : "The connection has no OpenVPN profile");
         return FALSE;
     }
+    if (g_file_test(path, G_FILE_TEST_EXISTS) && !g_file_test(path, G_FILE_TEST_IS_REGULAR)) {
+        g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "Cannot export to %s: not a regular file", path);
+        return FALSE;
+    }
     /* Credentials stay in NetworkManager, the exported profile asks for
      * them; the private key is still in it. GLib keeps the mode of a file
-     * it replaces, so tighten that first. */
-    if (g_chmod(path, 0600) < 0 && errno != ENOENT) {
+     * it replaces, so tighten that first.  Newer GLib takes the mode from a
+     * symlink's target: replace the link itself. */
+    if ((g_file_test(path, G_FILE_TEST_IS_SYMLINK) ? g_unlink(path) : g_chmod(path, 0600)) < 0
+        && errno != ENOENT) {
         int err = errno;
 
         g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(err), "Cannot restrict %s: %s", path,

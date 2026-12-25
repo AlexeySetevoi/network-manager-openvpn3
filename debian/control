@@ -11,6 +11,7 @@ Build-Depends: debhelper-compat (= 13),
                libnma-dev,
                libgtk-3-dev,
                libglib2.0-dev,
+               dh-sequence-python3,
                python3:any,
                python3-gi <!nocheck>,
                python3-cryptography <!nocheck>,
@@ -28,13 +29,12 @@ Architecture: any
 Depends: ${shlibs:Depends},
          ${misc:Depends},
          network-manager (>= 1.42),
-         openvpn3-client | openvpn3,
-         python3,
+         openvpn3-client (>= 24.1) | openvpn3,
+         ${python3:Depends},
          python3-gi,
          python3-cryptography,
          gir1.2-nm-1.0,
          iproute2,
-         libglib2.0-bin,
          systemd
 Suggests: network-manager-openvpn3-gnome
 Description: network management framework (OpenVPN 3 plugin core)
@@ -55,6 +55,7 @@ Depends: ${shlibs:Depends},
          ${misc:Depends},
          network-manager-openvpn3 (= ${binary:Version}),
          gir1.2-gtk-4.0
+Recommends: xdg-desktop-portal
 Description: network management framework (OpenVPN 3 plugin GNOME GUI)
  NetworkManager is a system network service that manages your network
  devices and connections. This package lets NetworkManager start and
@@ -62,4 +63,5 @@ Description: network management framework (OpenVPN 3 plugin GNOME GUI)
  .
  This package contains the connection editors: GTK 4 for GNOME Settings
  and GTK 3 for nm-connection-editor (also used on Xfce, MATE, Cinnamon and
- other desktops running nm-applet), and the password dialog nm-applet shows.
+ other desktops running nm-applet). Its dependencies let the password
+ dialog of the core package open a window for nm-applet.

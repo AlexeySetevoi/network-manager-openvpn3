@@ -47,9 +47,16 @@ def test_bundle_without_password():
     assert x509.load_pem_x509_certificate(out.split("<cert>\n")[1].split("</cert>")[0].encode()) == cert
 
 
-def test_invalid_bundle():
+@pytest.mark.parametrize("text", ["!!!", "\u044f"])
+def test_invalid_base64(text):
     with pytest.raises(pki.InvalidBundle):
-        pki.expand_pkcs12("client\n<pkcs12>\n!!!\n</pkcs12>\n", "x")
+        pki.expand_pkcs12(f"client\n<pkcs12>\n{text}\n</pkcs12>\n", "x")
+
+
+@pytest.mark.parametrize("data", [b"", b"garbage", p12()[0][:-1]])
+def test_broken_bundle_is_not_a_passphrase_question(data):
+    with pytest.raises(pki.InvalidBundle):
+        pki.needs_passphrase(profile_with(data))
 
 
 def test_encrypted_pem_key_detection():

@@ -1,3 +1,35 @@
+network-manager-openvpn3 (0.2.1) unstable; urgency=high
+
+  * Web based login: a server could read environment variables of the
+    desktop user through ${VAR} in the login URL. The URL, a one-time
+    secret, no longer shows up in process arguments or the journal either.
+    Open at most 3 pages a minute, only for a logged-in user the
+    connection's permissions allow, and without blocking the service.
+  * Import: take the file auth-user-pass names only from the profile's
+    directory and by a relative path; a profile could make any of the user's files the username
+    sent to its server. Refuse devices, FIFOs, files over 1 MiB, text that
+    is not UTF-8 and files that would inject directives.
+  * Import: keep spaces in passwords; accept a byte order mark, [inline]
+    markers, escaped spaces, comments after an opening tag and tls-client
+    with pull.
+  * Support private connections with NetworkManager 1.58, which refuses
+    them for plugins that do not declare it (CVE-2025-9615).
+  * Do not leave openvpn3 sessions or configurations, private key included,
+    behind when connecting fails or the session expires; report fatal
+    openvpn3 errors at once and answer NetworkManager on internal errors.
+  * Upgrade: a connection that cannot be moved to the secret layout no
+    longer stops the others or the package upgrade, and is retried on the
+    next one. See NEWS about reissuing keys.
+  * Editors: loading a profile keeps vpn.timeout and settings of others;
+    fix crashes when the editor closes while in use.
+  * Export: do not change the mode of a directory or a symlink's target.
+  * Auth dialog: return an agent-owned profile in external UI mode, end
+    when the agent goes away.
+  * Require openvpn3-client 24.1 (CVE-2025-3908); compile the Python
+    modules and remove them cleanly.
+
+ -- AlexeySetevoi <17676189+AlexeySetevoi@users.noreply.github.com>  Fri, 25 Dec 2026 18:56:21 +0000
+
 network-manager-openvpn3 (0.2.0) unstable; urgency=medium
 
   * Store the profile as a system-owned connection secret: before, any

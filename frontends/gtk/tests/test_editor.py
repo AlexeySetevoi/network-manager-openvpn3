@@ -7,7 +7,9 @@ Needs a display; run under a headless GDK backend (e.g. broadway).
 """
 
 import base64
+import gc
 import os
+import time
 
 import gi
 import pytest
@@ -15,7 +17,7 @@ import pytest
 gi.require_version("NM", "1.0")
 GTK = os.environ.get("OPENVPN3_EDITOR_GTK", "4")
 gi.require_version("Gtk", f"{GTK}.0")
-from gi.repository import NM  # noqa: E402
+from gi.repository import Gio, GLib, NM  # noqa: E402
 
 import nmjson  # noqa: E402
 
@@ -148,3 +150,130 @@ def test_editor_key_passphrase_for_pkcs12(plugin):
     s_out = out.get_setting_vpn()
     assert s_out.get_data_item("username") is None
     assert s_out.get_data_item("cert-pass-flags") == "1"
+
+
+# -- "Load from file", through the real file dialog -------------------------
+
+def until(condition):
+    """Runs the main loop until @condition."""
+    end = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < end, "timeout"
+        GLib.MainContext.default().iteration(False)
+        time.sleep(0.005)
+
+
+def file_dialog():
+    windows = Gtk.Window.get_toplevels() if GTK == "4" else Gtk.Window.list_toplevels()
+    return next((w for w in windows if isinstance(w, Gtk.FileChooserDialog) and w.get_visible()), None)
+
+
+def show(widget):
+    window = Gtk.Window()
+    if GTK == "4":
+        window.set_child(widget)
+        window.present()
+    else:
+        window.add(widget)
+        window.show()
+    return window
+
+
+def pick_file(widget, path, before_accept=lambda: None):
+    """Clicks "Load from file" and accepts @path in the dialog."""
+    accepted = []
+
+    def step():
+        dialog = file_dialog()
+        if dialog is None:
+            return True
+        file = Gio.File.new_for_path(str(path))
+        chosen = dialog.get_file()
+        if chosen is None or not chosen.equal(file):
+            dialog.set_file(file)
+            return True
+        before_accept()
+        accepted.append(True)
+        dialog.response(Gtk.ResponseType.ACCEPT)
+        return False
+
+    GLib.timeout_add(50, step)
+    button = next(w for w in walk(widget) if isinstance(w, Gtk.Button) and "Load" in (w.get_label() or ""))
+    button.emit("clicked")  # GTK 3 runs the dialog in here
+    until(lambda: accepted and file_dialog() is None)
+
+
+def load(plugin, con, path):
+    """The connection saved after loading @path into the editor of @con."""
+    editor = plugin.get_editor(con)
+    window = show(editor.get_widget())
+    changed = []
+    editor.connect("changed", lambda *_: changed.append(True))
+    pick_file(editor.get_widget(), path)
+    until(lambda: changed)
+    assert editor.update_connection(con)
+    window.destroy()
+    return con.get_setting_vpn()
+
+
+def test_loading_keeps_what_is_not_the_profile(plugin, tmp_path):
+    con = connection()
+    s_vpn = con.get_setting_vpn()
+    s_vpn.add_data_item("someone-elses", "kept")
+    s_vpn.add_data_item("cert-pass-flags", "1")
+    s_vpn.set_property(NM.SETTING_VPN_TIMEOUT, 180)
+    s_vpn.set_property(NM.SETTING_VPN_PERSISTENT, True)
+    s_vpn.add_secret("cert-pass", "old")
+    path = tmp_path / "new.ovpn"
+    path.write_text("client\nremote new.example.net\n")
+
+    s_vpn = load(plugin, con, path)
+    assert {k: s_vpn.get_data_item(k) for k in s_vpn.get_data_keys()} == \
+        {"profile-flags": "0", "remote": "new.example.net", "someone-elses": "kept"}
+    assert s_vpn.get_secret_keys() == ["profile"]
+    assert base64.b64decode(s_vpn.get_secret("profile")).decode() == path.read_text()
+    assert s_vpn.get_timeout() == 180 and s_vpn.get_persistent()
+
+
+def test_loaded_password_goes_where_the_menu_says(plugin, tmp_path):
+    path = tmp_path / "new.ovpn"
+    path.write_text("client\nremote new.example.net\n<auth-user-pass>\nnewuser\nnewpw\n</auth-user-pass>\n")
+    s_vpn = load(plugin, connection(), path)
+    assert s_vpn.get_data_item("username") == "newuser"
+    assert s_vpn.get_secret("password") == "newpw"
+    assert s_vpn.get_data_item("password-flags") == "1"
+    assert s_vpn.get_data_item("challenge-response-flags") == "2"
+
+
+def test_page_closed_while_the_file_dialog_is_open(plugin, tmp_path):
+    path = tmp_path / "new.ovpn"
+    path.write_text("client\nremote new.example.net\n")
+    host = {"editor": plugin.get_editor(connection())}
+    changed = []
+    host["editor"].connect("changed", lambda *_: changed.append(True))
+    widget = host["editor"].get_widget()
+    host["window"] = show(widget)
+
+    def close():
+        host.pop("window").destroy()
+        host.clear()
+        gc.collect()
+
+    pick_file(widget, path, before_accept=close)
+    for _ in range(20):
+        GLib.MainContext.default().iteration(False)
+    assert not changed
+
+
+def test_widgets_may_outlive_the_editor(plugin):
+    host = {"editor": plugin.get_editor(connection())}
+    changed = []
+    host["editor"].connect("changed", lambda *_: changed.append(True))
+    widget = host["editor"].get_widget()
+    user = entries(widget)[0]
+    check = next(w for w in walk(widget) if isinstance(w, Gtk.CheckButton))
+    host.clear()
+    gc.collect()
+    user.set_text("x")
+    check.set_active(True)
+    assert not changed

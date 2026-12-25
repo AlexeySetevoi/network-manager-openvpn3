@@ -10,6 +10,7 @@ dialog asks and the secrets are written to stdout as key/value lines.
 
 import argparse
 import os
+import select
 import sys
 import time
 
@@ -23,12 +24,7 @@ from gi.repository import GLib, NM  # noqa: E402
 from nm_openvpn3 import connection as fmt  # noqa: E402
 from nm_openvpn3 import pki  # noqa: E402
 
-KEY_PROFILE = fmt.KEY_PROFILE
-KEY_PASSWORD = fmt.KEY_PASSWORD
-KEY_CHALLENGE = fmt.KEY_CHALLENGE
-KEY_CERT_PASS = fmt.KEY_CERT_PASS
 HINT_MESSAGE = "x-vpn-message:"
-HINT_CHALLENGE_ECHO = "x-challenge-echo"
 
 
 def read_profile(data, secrets):
@@ -62,16 +58,18 @@ def read_vpn_details(stream):
     hash tables come back without element types.
     """
     data, secrets, key = {}, {}, None
+    values = None  # where the value read last went
     for raw in iter(stream.readline, b""):
         line = raw.decode("utf-8").rstrip("\n")
         if line == "DONE":
             return data, secrets
-        if line.startswith(("DATA_KEY=", "SECRET_KEY=")):
-            key = line.split("=", 1)[1]
-        elif line.startswith("DATA_VAL=") and key is not None:
-            data[key], key = line[len("DATA_VAL="):], None
-        elif line.startswith("SECRET_VAL=") and key is not None:
-            secrets[key], key = line[len("SECRET_VAL="):], None
+        if line.startswith("=") and values is not None:
+            values[key] += "\n" + line[1:]  # libnm continues a multi-line value this way
+        elif line.startswith(("DATA_KEY=", "SECRET_KEY=")):
+            key, values = line.split("=", 1)[1], None
+        elif line.startswith(("DATA_VAL=", "SECRET_VAL=")) and key is not None:
+            values = data if line.startswith("DATA") else secrets
+            values[key] = line.split("=", 1)[1]
     raise ValueError("unexpected end of input before DONE")
 
 
@@ -86,18 +84,18 @@ class Field:
 def plan(data, secrets, hints, retry):
     """Decide which fields to show. Returns (message, fields)."""
     message = next((h[len(HINT_MESSAGE):] for h in hints if h.startswith(HINT_MESSAGE)), None)
-    if KEY_CHALLENGE in hints:
-        echo = HINT_CHALLENGE_ECHO in hints
-        return message, [Field(KEY_CHALLENGE, message or "Response", "", True, echo=echo)]
+    if fmt.KEY_CHALLENGE in hints:
+        echo = fmt.HINT_CHALLENGE_ECHO in hints
+        return message, [Field(fmt.KEY_CHALLENGE, message or "Response", "", True, echo=echo)]
 
-    if KEY_CERT_PASS in hints:
+    if fmt.KEY_CERT_PASS in hints:
         # The service found the stored passphrase wrong or missing.
-        return message, [Field(KEY_CERT_PASS, "Private key passphrase", "", True)]
+        return message, [Field(fmt.KEY_CERT_PASS, "Private key passphrase", "", True)]
 
     config = read_profile(data, secrets)
     fields = []
-    for key, label, needed in ((KEY_PASSWORD, "Password", fmt.needs_user_pass(data.get)),
-                               (KEY_CERT_PASS, "Private key passphrase", needs_cert_pass(data, config))):
+    for key, label, needed in ((fmt.KEY_PASSWORD, "Password", fmt.needs_user_pass(data.get)),
+                               (fmt.KEY_CERT_PASS, "Private key passphrase", needs_cert_pass(data, config))):
         flags = secret_flags(data, key)
         if not needed or flags & NM.SettingSecretFlags.NOT_REQUIRED:
             continue
@@ -175,22 +173,14 @@ def gtk_prompt(name, message, fields):
     return None if None in result else result
 
 
-def wait_for_quit():
-    """NetworkManager writes QUIT once it has read the secrets."""
-    os.set_blocking(0, False)
+def wait_for_quit(fd=0):
+    """The agent writes QUIT, or closes the pipe, once it has read the secrets."""
     buf, deadline = b"", time.monotonic() + 20
-    while time.monotonic() < deadline:
-        try:
-            chunk = os.read(0, 16)
-        except BlockingIOError:
-            time.sleep(0.1)
-            continue
+    while b"QUIT" not in buf and select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+        chunk = os.read(fd, 16)
         if not chunk:
-            time.sleep(0.1)
-            continue
-        buf += chunk
-        if b"QUIT" in buf or len(buf) > 10:
             return
+        buf += chunk
 
 
 def main():
@@ -210,15 +200,15 @@ def main():
         sys.exit(f"Failed to read '{args.name}' ({args.uuid}) data and secrets from stdin: {e}")
 
     message, fields = plan(data, secrets, args.hint, args.reprompt)
+    # An agent-owned profile goes back with the answer.
+    if secrets.get(fmt.KEY_PROFILE):
+        fields.append(Field(fmt.KEY_PROFILE, "OpenVPN profile", secrets[fmt.KEY_PROFILE], False))
 
     if args.external_ui_mode:
         external_ui(args.name, message, fields)
         return
 
     values = {f.key: f.value for f in fields if f.value}
-    # An agent-owned profile goes back with the answer.
-    if secrets.get(KEY_PROFILE):
-        values[KEY_PROFILE] = secrets[KEY_PROFILE]
     if any(f.should_ask for f in fields):
         if not args.allow_interaction:
             sys.exit(1)
@@ -227,6 +217,8 @@ def main():
             sys.exit(1)
         values.update(answer)
     for k, v in values.items():
+        # One line per value: this output cannot carry a pasted line break.
+        v = v.partition("\n")[0]
         sys.stdout.write(f"{k}\n{v}\n")
     sys.stdout.write("\n\n")
     sys.stdout.flush()

@@ -13,22 +13,20 @@ import gi  # noqa: E402
 gi.require_version("NM", "1.0")
 from gi.repository import GLib  # noqa: E402
 
-from nm_openvpn3.service import SERVICE_NAME, Plugin  # noqa: E402
+from nm_openvpn3.connection import SERVICE_TYPE  # noqa: E402
+from nm_openvpn3.service import Plugin  # noqa: E402
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bus-name", default=SERVICE_NAME)
-    parser.add_argument("--persist", action="store_true",
-                        help="keep running when NetworkManager goes away")
-    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--bus-name", default=SERVICE_TYPE)
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO,
+    logging.basicConfig(level=logging.INFO,
                         format="nm-openvpn3[%(process)d]: %(levelname)s %(message)s")
 
     loop = GLib.MainLoop()
-    Plugin(args.bus_name, loop, watch_peer=not args.persist)
+    Plugin(args.bus_name, loop)
     loop.run()
 
 
