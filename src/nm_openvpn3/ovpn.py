@@ -7,32 +7,49 @@ moved into the connection's username/password.
 """
 
 import shlex
+from itertools import takewhile
+
+
+def _words(line):
+    """Words of a line, up to a comment."""
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        words = line.split()
+    return list(takewhile(lambda w: not w.startswith(("#", ";")), words))
 
 
 def directives(text):
     """Yield (name, args, inline) for every directive outside inline <tag> blocks.
 
-    An inline block yields its tag with inline=True. Directives inside a
-    <connection> block count: openvpn3 takes the remote from there.
+    An inline block yields its tag with inline=True. Of a <connection> block
+    only the remote counts, like in openvpn3 and in the import.
     """
     inline_tag = None
-    for raw in text.splitlines():
-        line = raw.strip()
+    in_connection = False
+    for raw in text.split("\n"):
+        line = raw.strip(" \t\r\f")
         if inline_tag is not None:
             if line == f"</{inline_tag}>":
                 inline_tag = None
             continue
-        if not line or line[0] in "#;" or line in ("<connection>", "</connection>"):
+        words = _words(line)
+        if not words:
             continue
-        if line.startswith("<") and line.endswith(">") and not line.startswith("</"):
-            inline_tag = line[1:-1]
-            yield inline_tag, [], True
-            continue
-        try:
-            parts = shlex.split(line, comments=False)
-        except ValueError:
-            parts = line.split()
-        yield parts[0], parts[1:], False
+        name = words[0]
+        if in_connection:
+            if line == "</connection>":
+                in_connection = False
+            elif name == "remote":
+                yield name, words[1:], False
+        elif len(words) == 1 and len(name) > 2 and name[0] == "<" and name[1] != "/" and name[-1] == ">":
+            if name == "<connection>":
+                in_connection = True
+            else:
+                inline_tag = name[1:-1]
+                yield inline_tag, [], True
+        else:
+            yield name, words[1:], False
 
 
 def needs_user_pass(text):
