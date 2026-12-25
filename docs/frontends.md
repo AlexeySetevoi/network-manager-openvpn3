@@ -17,8 +17,9 @@ The core already does, for every desktop:
   openvpn3 file …`, and the libnm plugin for editors;
 - connecting, credentials, one-time codes, PKCS#12 and encrypted keys;
 - web based login: the login page opens in the browser of the user at the
-  desktop through xdg-desktop-portal, so a portal backend has to be
-  installed (every major desktop ships one);
+  desktop (who must be allowed by `connection.permissions`, if set) through
+  xdg-desktop-portal, so a portal backend has to be installed (every major
+  desktop ships one);
 - the auth dialog that libnma-based agents run (GNOME Shell, nm-applet,
   nmcli). Desktops using nm-applet (Xfce, MATE, Cinnamon, LXQt and others)
   are covered by the GTK front-end already.

@@ -51,7 +51,15 @@ desktop install `network-manager-openvpn3` alone.
 The packages depend on the OpenVPN 3 client (`openvpn3-client`). Ubuntu
 26.04 and Debian 13 have it in their archives. On Ubuntu 24.04 add the
 [OpenVPN 3 repository](https://community.openvpn.net/openvpn/wiki/OpenVPN3Linux)
-first. Tested with openvpn3 v24 (Debian 13) and v27.
+first. Tested with openvpn3 v24.1 (Debian 13) and v27; older versions are
+not supported (CVE-2025-3908).
+
+Update openvpn3 to v27.2 or later where it is available: before it, the
+OpenVPN 3 Core library (3.4 to 3.11.7) does not enforce `remote-cert-tls`
+([CVE-2026-106017](https://github.com/OpenVPN/openvpn3-linux/releases/tag/v27.2)),
+so another client's certificate from the same CA can pass for the server's.
+With an older version, have `verify-x509-name` with the server's name in the
+profile.
 
 ### From a release
 
@@ -94,11 +102,18 @@ After that the connection is in the VPN menu of Quick Settings.
 
 - Files referenced by the profile (`ca`, `cert`, `key`, `tls-auth`,
   `tls-crypt`, `auth-user-pass` …) are read once at import and stored inside
-  the connection, the original files are no longer needed.
-- The profile, private key included, is a NetworkManager secret: only root
-  and the service can read it. Connections made before 0.2.0 kept it as
-  plain connection data, readable by every local user; upgrading the
-  package moves them.
+  the connection, the original files are no longer needed. The file
+  `auth-user-pass` names has to be in the profile's directory or below it;
+  the import refuses any other. Keep profiles from others in a directory of
+  their own: one saved straight into your home directory can still name the
+  files there.
+- The profile, private key included, is a NetworkManager secret: root and
+  the users allowed to modify the connection (as polkit decides) can read
+  it.
+- Connections made before 0.2.0 kept the profile as plain connection data,
+  readable by every local user; upgrading the package moves them. If other
+  people have accounts on the machine, have the client keys of such
+  connections reissued: they may have been copied.
 - Credentials in the profile (an inline `<auth-user-pass>` block or the file
   it points to) move into the connection: the username as data, the password
   as a NetworkManager secret. Without them the password is agent-owned: GNOME
@@ -107,9 +122,10 @@ After that the connection is in the VPN menu of Quick Settings.
   server) are asked for on every connect and never stored.
 - Web based login (the server sends a URL, e.g. SSO/OAuth after the
   password): the login page opens in the browser of the user at the desktop
-  (the active graphical session), and the connection completes once the
-  login is done there. NetworkManager gives a VPN 60 seconds to come up by
-  default; for slow logins raise it, e.g.
+  (the active graphical session), who must be among the users of
+  `connection.permissions` if that is set, and the connection completes
+  once the login is done there. NetworkManager gives a VPN 60 seconds to
+  come up by default; for slow logins raise it, e.g.
   `nmcli connection modify office vpn.timeout 180`.
 - Client certificates: PEM `cert`/`key`, encrypted private keys and PKCS#12
   bundles (`pkcs12`). openvpn3 itself cannot read PKCS#12, so the bundle is
@@ -225,9 +241,9 @@ scripts/build-deb.sh ubuntu:26.04 resolute dist/
   vagrant ssh -c 'sudo /repo/tests/integration/run.sh /debs'
   ```
 
-CI builds and tests every distribution, the core alone without GTK, the
-GTK editors and their conformance, and runs the integration test on
-Ubuntu 24.04. Tags `v*` publish a release and the APT repository.
+CI lints the code, builds and tests every distribution, the core alone
+without GTK, the GTK editors and their conformance, and runs the
+integration test on Ubuntu 24.04. Tags `v*` publish a release and the APT repository.
 
 ## License
 
