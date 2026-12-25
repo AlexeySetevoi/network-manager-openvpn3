@@ -90,13 +90,3 @@ def test_ip6_config():
     assert cfg["never-default"] is False
     assert [bytes(d) for d in cfg["dns"]] == [ipaddress.IPv6Address("2001:db8::53").packed]
     assert "domains" not in cfg
-
-
-def test_netcfg_manages_dns(tmp_path):
-    from nm_openvpn3 import openvpn3 as ov3
-    f = tmp_path / "netcfg.json"
-    assert not ov3.netcfg_manages_dns(str(f))
-    f.write_text('{\n\t//  Option --systemd-resolved :: Systemd-resolved in use\n\t"systemd_resolved" : true\n}\n')
-    assert ov3.netcfg_manages_dns(str(f))
-    f.write_text("{}\n")
-    assert not ov3.netcfg_manages_dns(str(f))

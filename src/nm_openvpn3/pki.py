@@ -8,7 +8,6 @@ only exists in this process and in openvpn3's single-use configuration.
 """
 
 import base64
-import binascii
 import re
 
 from cryptography.hazmat.primitives import serialization
@@ -40,8 +39,8 @@ def has_encrypted_key(config):
 def _bundle(config):
     try:
         return base64.b64decode("".join(_PKCS12.search(config).group(1).split()), validate=True)
-    except binascii.Error as e:
-        raise InvalidBundle(f"The PKCS#12 bundle in the profile is not valid base64: {e}")
+    except ValueError as e:
+        raise InvalidBundle(f"The PKCS#12 bundle in the profile is not valid base64: {e}") from None
 
 
 def _load(data, passphrase):
@@ -52,6 +51,8 @@ def _load(data, passphrase):
         try:
             return pkcs12.load_key_and_certificates(data, pw)
         except ValueError as e:
+            if "deserialize" in str(e):  # not "Invalid password or PKCS12 data"
+                raise InvalidBundle("The PKCS#12 bundle in the profile is damaged") from None
             last = e
     raise WrongPassphrase(str(last))
 
