@@ -3,6 +3,7 @@
 
 import logging
 import re
+import time
 import urllib.parse
 
 import gi
@@ -30,6 +31,10 @@ _URL = re.compile(r"https?://\S+")
 _FATAL = (ov3.CFG_ERROR, ov3.CONN_DISCONNECTED, ov3.CONN_FAILED, ov3.CONN_DONE,
           ov3.PROC_STOPPED, ov3.PROC_KILLED)
 
+# A server must not flood the desktop with login pages.
+MAX_LOGIN_PAGES = 3
+LOGIN_PAGES_WINDOW_S = 60
+
 
 def get_profile(s_vpn):
     try:
@@ -43,6 +48,13 @@ def _secret_flags(s_vpn, key):
         return fmt.secret_flags(s_vpn.get_data_item, key)
     except fmt.FormatError as e:
         raise PluginError("BadArguments", str(e)) from None
+
+
+def _allowed_users(connection):
+    """Users the connection is restricted to, None: everybody."""
+    # Entries read "user:NAME:".
+    permissions = connection.get_setting_connection().get_property("permissions")
+    return {p.split(":")[1] for p in permissions} if permissions else None
 
 
 def _url_host(url):
@@ -71,11 +83,14 @@ class Tunnel:
         self.stopping = False
         self.failed = False
         self._asked = None
+        self._opening = False
+        self._opened = {}  # login URL -> when
         self._last_status = None
         self._last_log = None
         self._last_event = None
         self._sub_ids = []
         self.name = connection.get_id()
+        self.users = _allowed_users(connection)
         # NewSecrets may come without the profile; it does not change anyway.
         self.config = get_profile(connection.get_setting_vpn())
         self.update_connection(connection)
@@ -226,15 +241,33 @@ class Tunnel:
 
     def _open_login_url(self, url):
         """Web based login: open the server's URL in the desktop user's browser."""
-        if urllib.parse.urlsplit(url).scheme != "https":
+        if not url.lower().startswith("https://"):
             self._fail(NM.VpnPluginFailure.LOGIN_FAILED, "The server asked to open a non-https login URL")
             return
+        now = time.monotonic()
+        self._opened = {u: t for u, t in self._opened.items() if now - t < LOGIN_PAGES_WINDOW_S}
+        if url in self._opened:
+            return
+        if self._opening or len(self._opened) >= MAX_LOGIN_PAGES:
+            log.warning("the server asks to open too many login pages, ignoring one on %s", _url_host(url))
+            return
         try:
-            user = desktop.open_url(url)
-        except desktop.NoDesktopUser as e:
+            user = desktop.open_url(url, self.users, self._login_page_opened)
+        except (desktop.NoDesktopUser, GLib.Error) as e:
             self._fail(NM.VpnPluginFailure.LOGIN_FAILED, f"Web based login needs a browser: {e}")
             return
-        log.info("opened the login page on %s for %s, waiting for the server", _url_host(url), user)
+        self._opening = True
+        self._opened[url] = now
+        log.info("opening the login page on %s for %s", _url_host(url), user)
+
+    def _login_page_opened(self, ok):
+        self._opening = False
+        if self.stopping:
+            return
+        if ok:
+            log.info("the login page is open, waiting for the server")
+        else:
+            self._fail(NM.VpnPluginFailure.LOGIN_FAILED, "Could not open the login page in the user's browser")
 
     def _ready_and_connect(self):
         try:

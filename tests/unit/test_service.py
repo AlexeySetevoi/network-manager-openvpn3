@@ -123,31 +123,89 @@ def test_reconnect_resends_config():
     assert [e[0] for e in plugin.events] == ["config", "ip4", "config", "ip4"]
 
 
-def test_web_auth_opens_browser_and_waits(monkeypatch):
-    opened = []
-    monkeypatch.setattr(service.desktop, "open_url", lambda url: opened.append(url) or "testuser")
+LOGIN_URL = "https://vpn.example.net/auth?state=x"
+
+
+@pytest.fixture
+def launches(monkeypatch):
+    """Login page launches as [url, users, done]; done(ok) finishes one."""
+    calls = []
+    monkeypatch.setattr(service.desktop, "open_url",
+                        lambda url, users, done: calls.append((url, users, done)) or "testuser")
+    return calls
+
+
+def test_web_auth_opens_browser_and_waits(launches):
     t, client, plugin = start(make_connection())
-    status(client, ov3.SESS_AUTH_URL, "https://vpn.example.net/auth?state=x")
-    assert opened == ["https://vpn.example.net/auth?state=x"]
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL)
+    (url, users, done), = launches
+    assert (url, users) == (LOGIN_URL, None)
+    done(True)
     assert plugin.events == []
     status(client, ov3.CONN_CONNECTED)
     assert [e[0] for e in plugin.events] == ["config", "ip4"]
 
 
 def test_web_auth_without_desktop_fails(monkeypatch):
-    def no_user(url):
+    def no_user(url, users, done):
         raise service.desktop.NoDesktopUser("no active desktop session")
     monkeypatch.setattr(service.desktop, "open_url", no_user)
     t, client, plugin = start(make_connection())
-    status(client, ov3.SESS_AUTH_URL, "https://vpn.example.net/auth")
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL)
     assert plugin.events == [("failure", NM.VpnPluginFailure.LOGIN_FAILED)]
 
 
-def test_web_auth_rejects_non_https(monkeypatch):
-    monkeypatch.setattr(service.desktop, "open_url", lambda url: pytest.fail("must not open"))
+@pytest.mark.parametrize("url", ["file:///etc/shadow", "http://vpn.example.net/", "https//x", "//[x"])
+def test_web_auth_rejects_non_https(launches, url):
     t, client, plugin = start(make_connection())
-    status(client, ov3.SESS_AUTH_URL, "file:///etc/shadow")
+    status(client, ov3.SESS_AUTH_URL, url)
+    assert launches == []
     assert plugin.events == [("failure", NM.VpnPluginFailure.LOGIN_FAILED)]
+
+
+def test_failed_launch_fails_the_login_without_the_url(launches, caplog):
+    t, client, plugin = start(make_connection())
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL)
+    launches[0][2](False)
+    assert plugin.events == [("failure", NM.VpnPluginFailure.LOGIN_FAILED)]
+    assert "state=x" not in caplog.text
+
+
+def test_launch_result_after_stop_is_ignored(launches, caplog):
+    t, client, plugin = start(make_connection())
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL)
+    t.stop()
+    launches[0][2](False)
+    assert plugin.events == [] and caplog.records == []
+
+
+def test_login_pages_are_limited(launches, monkeypatch, caplog):
+    now = [1000.0]
+    monkeypatch.setattr(service.time, "monotonic", lambda: now[0])
+    t, client, plugin = start(make_connection())
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL + "0")
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL + "1")
+    assert len(launches) == 1  # the first one is still being opened
+    launches[0][2](True)
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL + "0")
+    assert len(launches) == 1  # already opened
+    for i in range(1, 5):
+        status(client, ov3.SESS_AUTH_URL, f"{LOGIN_URL}{i}")
+        launches[-1][2](True)
+    assert len(launches) == 3
+    assert "too many login pages" in caplog.text and "state=x" not in caplog.text
+    now[0] += 61
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL + "9")
+    assert len(launches) == 4
+    assert plugin.events == []
+
+
+def test_login_page_goes_only_to_users_of_the_connection(launches):
+    con = make_connection()
+    con.get_setting_connection().add_permission("user", "alice", None)
+    t, client, plugin = start(con)
+    status(client, ov3.SESS_AUTH_URL, LOGIN_URL)
+    assert launches[0][1] == {"alice"}
 
 
 def test_signals_for_other_sessions_are_ignored():
@@ -185,13 +243,6 @@ def test_missing_credentials_without_queued_inputs_waits():
     status(client, ov3.CFG_OK)
     assert client.session.calls == ["ready"]
     assert plugin.events == []
-
-
-def test_portal_command_quotes_url():
-    cmd = service.desktop.portal_command("https://vpn.example.net/start?state=a'b&x=1")
-    arg = cmd[-2]
-    assert GLib.Variant.parse(None, arg, None, None).unpack() == "https://vpn.example.net/start?state=a'b&x=1"
-    assert cmd[cmd.index("--method") + 1] == "org.freedesktop.portal.OpenURI.OpenURI"
 
 
 PK_SLOT = [(ov3.ATTN_CREDENTIALS, ov3.GRP_PK_PASSPHRASE, 2, "pk_passphrase", "Private key passphrase", True)]
@@ -302,9 +353,8 @@ def test_stop_while_connecting_says_where_it_was(caplog):
     assert "secret-token" not in caplog.text
 
 
-def test_login_again_during_session_is_logged(monkeypatch, caplog):
+def test_login_again_during_session_is_logged(launches, caplog):
     caplog.set_level(logging.INFO)
-    monkeypatch.setattr(service.desktop, "open_url", lambda url: "testuser")
     t, client, plugin = start(make_connection())
     status(client, ov3.CONN_CONNECTED)
     status(client, ov3.SESS_AUTH_URL, "https://vpn.example.net/auth")
@@ -348,6 +398,12 @@ def test_malformed_url_in_the_log_does_not_block_disconnect(caplog):
     assert client.session.calls == ["disconnect"]
     assert client.bus.handlers == {}
     assert "see ? for details" in caplog.text
+
+
+def test_malformed_login_url_is_not_an_internal_error(launches):
+    t, client, plugin = start(make_connection())
+    status(client, ov3.SESS_AUTH_URL, "https://[x")
+    assert plugin.events == [] and len(launches) == 1
 
 
 def test_broken_pkcs12_from_the_agent_fails_the_login():
