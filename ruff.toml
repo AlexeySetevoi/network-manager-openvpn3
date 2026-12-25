@@ -1,0 +1,8 @@
+line-length = 120
+target-version = "py312"
+extend-include = ["auth-dialog/*.in", "src/service/*.in", "scripts/check-connection",
+                  "tests/conformance/drivers/core", "tests/integration/add-json-connection",
+                  "tests/integration/make-legacy", "frontends/gtk/tests/driver"]
+
+[lint]
+select = ["E", "F", "W", "B", "UP"]

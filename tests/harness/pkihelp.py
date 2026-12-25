@@ -11,7 +11,7 @@ from cryptography.x509.oid import NameOID
 
 
 def _cert(subject, key, issuer=None, issuer_key=None, ca=False):
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)])
     return (x509.CertificateBuilder()
             .subject_name(name)

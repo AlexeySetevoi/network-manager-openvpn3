@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import os
 
+import conncheck
 import nmjson
 from nm_openvpn3 import connection as fmt
 from nm_openvpn3 import migrate
@@ -28,7 +29,7 @@ def test_legacy_connection_is_moved_with_its_secrets():
     assert s.get_secret("password") == "s3cret"
     assert fmt.setting_profile(s) == profile
     assert s.get_data_item("x-conformance") == "keep"
-    assert fmt.validate(s) == []
+    assert conncheck.problems(s) == []
 
 
 def test_other_vpn_types_are_left_alone():

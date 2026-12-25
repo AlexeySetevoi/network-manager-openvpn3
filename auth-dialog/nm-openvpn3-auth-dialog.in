@@ -23,12 +23,7 @@ from gi.repository import GLib, NM  # noqa: E402
 from nm_openvpn3 import connection as fmt  # noqa: E402
 from nm_openvpn3 import pki  # noqa: E402
 
-KEY_PROFILE = fmt.KEY_PROFILE
-KEY_PASSWORD = fmt.KEY_PASSWORD
-KEY_CHALLENGE = fmt.KEY_CHALLENGE
-KEY_CERT_PASS = fmt.KEY_CERT_PASS
 HINT_MESSAGE = "x-vpn-message:"
-HINT_CHALLENGE_ECHO = "x-challenge-echo"
 
 
 def read_profile(data, secrets):
@@ -86,18 +81,18 @@ class Field:
 def plan(data, secrets, hints, retry):
     """Decide which fields to show. Returns (message, fields)."""
     message = next((h[len(HINT_MESSAGE):] for h in hints if h.startswith(HINT_MESSAGE)), None)
-    if KEY_CHALLENGE in hints:
-        echo = HINT_CHALLENGE_ECHO in hints
-        return message, [Field(KEY_CHALLENGE, message or "Response", "", True, echo=echo)]
+    if fmt.KEY_CHALLENGE in hints:
+        echo = fmt.HINT_CHALLENGE_ECHO in hints
+        return message, [Field(fmt.KEY_CHALLENGE, message or "Response", "", True, echo=echo)]
 
-    if KEY_CERT_PASS in hints:
+    if fmt.KEY_CERT_PASS in hints:
         # The service found the stored passphrase wrong or missing.
-        return message, [Field(KEY_CERT_PASS, "Private key passphrase", "", True)]
+        return message, [Field(fmt.KEY_CERT_PASS, "Private key passphrase", "", True)]
 
     config = read_profile(data, secrets)
     fields = []
-    for key, label, needed in ((KEY_PASSWORD, "Password", fmt.needs_user_pass(data.get)),
-                               (KEY_CERT_PASS, "Private key passphrase", needs_cert_pass(data, config))):
+    for key, label, needed in ((fmt.KEY_PASSWORD, "Password", fmt.needs_user_pass(data.get)),
+                               (fmt.KEY_CERT_PASS, "Private key passphrase", needs_cert_pass(data, config))):
         flags = secret_flags(data, key)
         if not needed or flags & NM.SettingSecretFlags.NOT_REQUIRED:
             continue
@@ -217,8 +212,8 @@ def main():
 
     values = {f.key: f.value for f in fields if f.value}
     # An agent-owned profile goes back with the answer.
-    if secrets.get(KEY_PROFILE):
-        values[KEY_PROFILE] = secrets[KEY_PROFILE]
+    if secrets.get(fmt.KEY_PROFILE):
+        values[fmt.KEY_PROFILE] = secrets[fmt.KEY_PROFILE]
     if any(f.should_ask for f in fields):
         if not args.allow_interaction:
             sys.exit(1)

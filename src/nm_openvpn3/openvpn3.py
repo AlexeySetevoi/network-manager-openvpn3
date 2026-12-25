@@ -27,51 +27,33 @@ ACTIVATION_WAIT_S = 10
 MAJOR_CFG_ERROR = 1
 MAJOR_CONNECTION = 2
 MAJOR_SESSION = 3
-MAJOR_PKCS11 = 4
 MAJOR_PROCESS = 5
 
 # StatusMinor
 CFG_ERROR = 1
 CFG_OK = 2
-CFG_INLINE_MISSING = 3
 CFG_REQUIRE_USER = 4
-CONN_INIT = 5
 CONN_CONNECTING = 6
 CONN_CONNECTED = 7
-CONN_DISCONNECTING = 8
 CONN_DISCONNECTED = 9
 CONN_FAILED = 10
 CONN_AUTH_FAILED = 11
 CONN_RECONNECTING = 12
-CONN_PAUSING = 13
-CONN_PAUSED = 14
-CONN_RESUMING = 15
 CONN_DONE = 16
 SESS_NEW = 17
-SESS_BACKEND_COMPLETED = 18
 SESS_REMOVED = 19
-SESS_AUTH_USERPASS = 20
-SESS_AUTH_CHALLENGE = 21
 SESS_AUTH_URL = 22
-PROC_STARTED = 27
 PROC_STOPPED = 28
 PROC_KILLED = 29
 
 # ClientAttentionType
 ATTN_CREDENTIALS = 1
-ATTN_PKCS11 = 2
-ATTN_ACCESS_PERM = 3
 
 # ClientAttentionGroup
 GRP_USER_PASSWORD = 1
-GRP_HTTP_PROXY_CREDS = 2
 GRP_PK_PASSPHRASE = 3
 GRP_CHALLENGE_STATIC = 4
 GRP_CHALLENGE_DYNAMIC = 5
-GRP_CHALLENGE_AUTH_PENDING = 6
-GRP_PKCS11_SIGN = 7
-GRP_PKCS11_DECRYPT = 8
-GRP_OPEN_URL = 9
 
 
 class Client:
@@ -142,18 +124,15 @@ def netcfg_manages_dns(path=NETCFG_CONFIG):
 
 
 class Session:
-    IFACE = SESSIONS_SVC
-
     def __init__(self, client, path):
         self.client = client
         self.path = path
-        self._subs = []
 
     def _call(self, method, args=None, reply=None):
-        return self.client.call(SESSIONS_SVC, self.path, self.IFACE, method, args, reply)
+        return self.client.call(SESSIONS_SVC, self.path, SESSIONS_SVC, method, args, reply)
 
     def prop(self, name):
-        return self.client.get(SESSIONS_SVC, self.path, self.IFACE, name)
+        return self.client.get(SESSIONS_SVC, self.path, SESSIONS_SVC, name)
 
     def ready(self):
         self._call("Ready")
@@ -186,6 +165,3 @@ class Session:
         front-ends, not as a broadcast.
         """
         self._call("LogForward", GLib.Variant("(b)", (enable,)))
-
-    def access_grant(self, uid):
-        self._call("AccessGrant", GLib.Variant("(u)", (uid,)))

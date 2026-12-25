@@ -12,8 +12,8 @@ import pytest
 gi.require_version("NM", "1.0")
 from gi.repository import GLib, NM  # noqa: E402
 
+import conncheck  # noqa: E402
 import nmjson  # noqa: E402
-from nm_openvpn3 import connection  # noqa: E402
 
 PLUGIN_DIR = os.environ.get("OPENVPN3_PLUGIN_DIR")
 pytestmark = pytest.mark.skipif(not PLUGIN_DIR, reason="needs the built plugin (meson test)")
@@ -189,7 +189,7 @@ def test_profile_is_a_system_owned_secret(plugin, tmp_path):
     assert s.get_data_item("profile") is None
     assert s.get_data_item("profile-flags") == "0"
     assert s.get_data_item("remote") == "vpn.example.net"
-    assert connection.validate(s) == []
+    assert conncheck.problems(s) == []
 
 
 def test_remote_inside_connection_block(plugin, tmp_path):

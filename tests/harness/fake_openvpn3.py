@@ -170,7 +170,7 @@ def activate(con, answers):
     profile = fmt.setting_profile(s_vpn)
     if ovpn.needs_user_pass(profile):
         client.session.inputs = list(USERPASS)
-        if ovpn.static_challenge(profile):
+        if any(name == "static-challenge" for name, _, _ in ovpn.directives(profile)):
             client.session.inputs.append((ov3.ATTN_CREDENTIALS, ov3.GRP_CHALLENGE_STATIC, 2,
                                           "static_challenge", "Enter OTP", False))
         client.session.need_creds = True

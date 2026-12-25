@@ -8,9 +8,10 @@ import pytest
 gi.require_version("NM", "1.0")
 from gi.repository import GLib, NM  # noqa: E402
 
+from nm_openvpn3 import connection as fmt  # noqa: E402
 from nm_openvpn3 import service  # noqa: E402
 from nm_openvpn3 import openvpn3 as ov3  # noqa: E402
-from fake_openvpn3 import SESSION_PATH, USERPASS, fake_snapshot, log, start, status  # noqa: E402
+from fake_openvpn3 import USERPASS, fake_snapshot, log, start, status  # noqa: E402
 
 PROFILE = "client\ndev tun\nremote vpn.example.net 1194\nauth-user-pass\n"
 
@@ -24,22 +25,22 @@ def make_connection(password="s3cret", username="testuser", config=PROFILE, cert
     s_con.set_property(NM.SETTING_CONNECTION_TYPE, NM.SETTING_VPN_SETTING_NAME)
     con.add_setting(s_con)
     s_vpn = NM.SettingVpn.new()
-    s_vpn.set_property(NM.SETTING_VPN_SERVICE_TYPE, service.SERVICE_NAME)
+    s_vpn.set_property(NM.SETTING_VPN_SERVICE_TYPE, fmt.SERVICE_TYPE)
     encoded = base64.b64encode(config.encode()).decode()
     if profile_flags is None:
-        s_vpn.add_data_item(service.KEY_PROFILE, encoded)
+        s_vpn.add_data_item(fmt.KEY_PROFILE, encoded)
     else:
-        s_vpn.add_data_item(service.KEY_PROFILE_FLAGS, profile_flags)
+        s_vpn.add_data_item(fmt.KEY_PROFILE_FLAGS, profile_flags)
         if encoded:
-            s_vpn.add_secret(service.KEY_PROFILE, encoded)
+            s_vpn.add_secret(fmt.KEY_PROFILE, encoded)
     if "auth-user-pass" in config:
         s_vpn.add_data_item("password-flags", "0")
     if username:
-        s_vpn.add_data_item(service.KEY_USERNAME, username)
+        s_vpn.add_data_item(fmt.KEY_USERNAME, username)
     if password:
-        s_vpn.add_secret(service.KEY_PASSWORD, password)
+        s_vpn.add_secret(fmt.KEY_PASSWORD, password)
     if cert_pass:
-        s_vpn.add_secret(service.KEY_CERT_PASS, cert_pass)
+        s_vpn.add_secret(fmt.KEY_CERT_PASS, cert_pass)
     con.add_setting(s_vpn)
     return con
 
@@ -89,7 +90,7 @@ def test_challenge_asks_nm_then_continues():
     assert "connect" not in client.session.calls
 
     con = make_connection()
-    con.get_setting_vpn().add_secret(service.KEY_CHALLENGE, "123456")
+    con.get_setting_vpn().add_secret(fmt.KEY_CHALLENGE, "123456")
     t.new_secrets(con)
     assert client.session.provided[2] == "123456"
     assert client.session.calls[-1] == "connect"
@@ -243,7 +244,7 @@ def test_legacy_profile_in_data_still_connects():
 
 def test_secret_profile_wins_over_stale_data_copy():
     con = make_connection()
-    con.get_setting_vpn().add_data_item(service.KEY_PROFILE, base64.b64encode(b"stale").decode())
+    con.get_setting_vpn().add_data_item(fmt.KEY_PROFILE, base64.b64encode(b"stale").decode())
     t, client, plugin = start(con)
     assert client.imported == [("test-vpn", PROFILE)]
 
@@ -271,7 +272,7 @@ def test_new_secrets_without_profile_keep_the_session():
     client.session.need_creds = True
     status(client, ov3.MAJOR_CONNECTION, ov3.CFG_REQUIRE_USER)
     con = make_connection(config="")
-    con.get_setting_vpn().add_secret(service.KEY_CHALLENGE, "123456")
+    con.get_setting_vpn().add_secret(fmt.KEY_CHALLENGE, "123456")
     t.new_secrets(con)
     assert t.config == PROFILE
     assert client.session.calls[-1] == "connect"

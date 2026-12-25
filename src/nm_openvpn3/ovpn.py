@@ -7,17 +7,6 @@ moved into the connection's username/password.
 """
 
 import shlex
-from dataclasses import dataclass
-
-# Directives naming a file; the import inlines them.
-FILE_DIRECTIVES = ("ca", "cert", "key", "extra-certs", "tls-auth", "tls-crypt", "tls-crypt-v2",
-                   "crl-verify", "pkcs12")
-
-
-@dataclass(frozen=True)
-class StaticChallenge:
-    text: str
-    echo: bool
 
 
 def directives(text):
@@ -50,17 +39,9 @@ def needs_user_pass(text):
     return any(name == "auth-user-pass" for name, _, _ in directives(text))
 
 
-def static_challenge(text):
-    for name, args, _ in directives(text):
-        if name == "static-challenge" and args:
-            echo = len(args) > 1 and args[1] == "1"
-            return StaticChallenge(args[0], echo)
-    return None
-
-
 def first_remote(text):
-    """Return (host, port) of the first remote, port may be None."""
+    """Host of the first remote, or None."""
     for name, args, _ in directives(text):
         if name == "remote" and args:
-            return args[0], (args[1] if len(args) > 1 else None)
+            return args[0]
     return None

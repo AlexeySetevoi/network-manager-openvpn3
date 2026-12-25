@@ -30,7 +30,7 @@ def move_profile(s_vpn):
     s_vpn.add_data_item(fmt.KEY_PROFILE_FLAGS, str(int(NM.SettingSecretFlags.NONE)))
     remote = ovpn.first_remote(text)
     if remote:
-        s_vpn.add_data_item(fmt.KEY_REMOTE, remote[0])
+        s_vpn.add_data_item(fmt.KEY_REMOTE, remote)
 
 
 def migrate(connections, fetch_secrets, save):

@@ -6,6 +6,7 @@ Every check is on the connection the front-end saved, never on its UI.
 
 import pytest
 
+import conncheck
 import nmjson
 from conftest import ANSWERS, FIXTURES, PROFILES, fixture
 from fake_openvpn3 import activate
@@ -20,7 +21,7 @@ def vpn(con):
 
 
 def conforms(con):
-    problems = fmt.validate(con.get_setting_vpn())
+    problems = conncheck.problems(con.get_setting_vpn())
     assert problems == [], "the connection does not follow docs/connection-format.md"
 
 

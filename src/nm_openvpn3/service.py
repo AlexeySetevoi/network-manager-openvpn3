@@ -17,17 +17,6 @@ from .vpnplugin import PluginError, VpnPlugin  # noqa: E402
 
 log = logging.getLogger("nm-openvpn3")
 
-SERVICE_NAME = "org.freedesktop.NetworkManager.openvpn3"
-
-KEY_PROFILE = fmt.KEY_PROFILE
-KEY_PROFILE_FLAGS = fmt.KEY_PROFILE_FLAGS
-KEY_USERNAME = fmt.KEY_USERNAME
-KEY_PASSWORD = fmt.KEY_PASSWORD
-KEY_CHALLENGE = fmt.KEY_CHALLENGE
-KEY_CERT_PASS = fmt.KEY_CERT_PASS
-
-HINT_CHALLENGE_ECHO = "x-challenge-echo"
-
 # openvpn3 reports client events in its log as "[NAME] info".
 _EVENT = re.compile(r"^\[([A-Z_]+)\]\s*(.*)$")
 _EVENT_TEXT = {
@@ -86,10 +75,10 @@ class Tunnel:
 
     def update_connection(self, connection):
         s_vpn = connection.get_setting_vpn()
-        self.username = s_vpn.get_data_item(KEY_USERNAME)
-        self.password = s_vpn.get_secret(KEY_PASSWORD)
-        self.challenge = s_vpn.get_secret(KEY_CHALLENGE)
-        self.cert_pass = s_vpn.get_secret(KEY_CERT_PASS)
+        self.username = s_vpn.get_data_item(fmt.KEY_USERNAME)
+        self.password = s_vpn.get_secret(fmt.KEY_PASSWORD)
+        self.challenge = s_vpn.get_secret(fmt.KEY_CHALLENGE)
+        self.cert_pass = s_vpn.get_secret(fmt.KEY_CERT_PASS)
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -107,7 +96,7 @@ class Tunnel:
         self._start_session(profile)
 
     def _ask_cert_pass(self):
-        self._ask([KEY_CERT_PASS], "Private key passphrase")
+        self._ask([fmt.KEY_CERT_PASS], "Private key passphrase")
         return GLib.SOURCE_REMOVE
 
     def _profile_for_openvpn3(self):
@@ -285,18 +274,18 @@ class Tunnel:
         if group == ov3.GRP_USER_PASSWORD and name == "password":
             if self.password:
                 return self.password
-            return self._ask([KEY_PASSWORD], description)
+            return self._ask([fmt.KEY_PASSWORD], description)
         if group == ov3.GRP_PK_PASSPHRASE:
             if self.cert_pass:
                 return self.cert_pass
-            return self._ask([KEY_CERT_PASS], description)
+            return self._ask([fmt.KEY_CERT_PASS], description)
         if group in (ov3.GRP_CHALLENGE_STATIC, ov3.GRP_CHALLENGE_DYNAMIC):
             if self.challenge:
                 value, self.challenge = self.challenge, None
                 return value
-            hints = [KEY_CHALLENGE]
+            hints = [fmt.KEY_CHALLENGE]
             if not hidden:
-                hints.append(HINT_CHALLENGE_ECHO)
+                hints.append(fmt.HINT_CHALLENGE_ECHO)
             return self._ask(hints, description)
         self._fail(NM.VpnPluginFailure.LOGIN_FAILED,
                    f"Unsupported authentication request: {description}")
@@ -370,7 +359,7 @@ class Plugin(VpnPlugin):
         config = get_profile(s_vpn)
         if not config:
             raise PluginError("BadArguments", _no_profile(s_vpn))
-        if ovpn.needs_user_pass(config) and not s_vpn.get_data_item(KEY_USERNAME):
+        if ovpn.needs_user_pass(config) and not s_vpn.get_data_item(fmt.KEY_USERNAME):
             raise PluginError("BadArguments", "The profile requires a username")
         self.tunnel = Tunnel(self, self.client_factory(), connection, interactive)
         self.tunnel.start()
@@ -388,9 +377,9 @@ class Plugin(VpnPlugin):
             return not s_vpn.get_secret(key) \
                 and not _secret_flags(s_vpn, key) & NM.SettingSecretFlags.NOT_REQUIRED
 
-        if ovpn.needs_user_pass(config) and missing(KEY_PASSWORD):
+        if ovpn.needs_user_pass(config) and missing(fmt.KEY_PASSWORD):
             return NM.SETTING_VPN_SETTING_NAME
-        if missing(KEY_CERT_PASS):
+        if missing(fmt.KEY_CERT_PASS):
             try:
                 if pki.needs_passphrase(config):
                     return NM.SETTING_VPN_SETTING_NAME

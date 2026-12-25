@@ -23,8 +23,8 @@ def test_needs_user_pass():
 
 
 def test_first_remote_skips_comments():
-    assert ovpn.first_remote(PROFILE) == ("vpn.example.net", "1194")
-    assert ovpn.first_remote("remote 192.0.2.10\n") == ("192.0.2.10", None)
+    assert ovpn.first_remote(PROFILE) == "vpn.example.net"
+    assert ovpn.first_remote("remote 192.0.2.10\n") == "192.0.2.10"
     assert ovpn.first_remote("client\n") is None
 
 
@@ -33,12 +33,6 @@ def test_inline_blocks_are_not_directives():
     assert not ovpn.needs_user_pass(text)
 
 
-def test_static_challenge():
-    sc = ovpn.static_challenge(PROFILE)
-    assert sc == ovpn.StaticChallenge("Enter OTP", True)
-    assert ovpn.static_challenge("client\n") is None
-
-
 def test_remote_inside_connection_block():
     text = "client\n<connection>\nremote vpn1.example.net 1194\n</connection>\n"
-    assert ovpn.first_remote(text) == ("vpn1.example.net", "1194")
+    assert ovpn.first_remote(text) == "vpn1.example.net"

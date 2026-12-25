@@ -7,8 +7,8 @@ each test profile, and changing the format changes those files and this
 page together.
 
 In code: `libnm-plugin/ovpn-import.c` (C) and `src/nm_openvpn3/connection.py`
-(Python, `validate()` checks a connection against this page).
-`scripts/check-connection` runs that check on a live connection or a file.
+(Python).
+`scripts/check-connection` checks a live connection or a file against this page.
 
 ## VPN setting
 
